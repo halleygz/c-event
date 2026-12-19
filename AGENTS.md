@@ -2,6 +2,10 @@
 
 Read [the original project brief](docs/PROJECT_SPEC.md) before changing the application. It defines the five phases, requirements, and smoke test. This file adds the required stack and implementation decisions; the supervisor coordinates the phases in order.
 
+## Agent team
+
+The build runs as a supervisor plus phase subagents, defined for Grok Build in `.grok/agents/` (mirroring the original `.opencode/agents/`). Start or resume it with `/build-carnival`, which makes the main session act as `carnival-supervisor`. The supervisor delegates only to `carnival-foundation`, `carnival-admin`, `carnival-ticket-engine`, `carnival-stations`, `carnival-sync`, and `carnival-verification`; those subagents don't spawn their own. `docs/BUILD_PROGRESS.md` is the resume point and records the active phase, gate evidence, and assigned test databases and ports.
+
 ## Stack and Neon integration
 
 - Use Bun for dependency management, scripts, and tests. Build with Next.js App Router and TypeScript. Use PostgreSQL on Neon with a server-only driver that supports multi-statement transactions on one connection.
