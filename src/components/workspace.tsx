@@ -12,6 +12,7 @@ export const adminLinks = [
   { href: "/admin/staff", label: "Staff", description: "Add accounts and manage event roles, booth assignments, and access." },
   { href: "/admin/batches", label: "Ticket batches", description: "Seed and retire printed inventory without changing serials." },
   { href: "/admin/audit", label: "Ticket audit", description: "Search the event trail by serial or buyer." },
+  { href: "/admin/sales", label: "Sales", description: "View sold tickets, revenue, and export sales to CSV." },
   { href: "/admin/reconciliation", label: "Reconciliation", description: "Review cash, prize, redemption and void totals. Export CSV or PDF." },
 ];
 
