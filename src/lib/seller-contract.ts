@@ -66,6 +66,7 @@ export type SellerSaleInput = (
   boothId: string;
   catalogItemId?: string;
   cashAmountCents?: number;
+  items?: { catalogItemId: string; quantity: number }[];
 };
 
 export type SellerSaleReceipt = TicketIdentity & {
@@ -79,6 +80,7 @@ export type SellerSaleReceipt = TicketIdentity & {
   soldAt: string;
   soldByName: string;
   kitchenOrderId: string | null;
+  items?: { catalogItemId: string; name: string; quantity: number; unitPriceCents: number }[];
 };
 
 export type SellerVoidInput = { code: string; reason: string; refundAmountCents?: number };

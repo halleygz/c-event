@@ -64,7 +64,7 @@ export function kitchenOrders(headers: Headers, params: URLSearchParams): Promis
     const code = params.has("code") ? printedCode.parse(params.get("code")) : null;
     const { rows } = await tx.query<KitchenOrderRow>(`
       SELECT k.id AS "orderId", t.id AS "ticketId", t.display_code AS code, b.id AS "boothId", b.name AS "boothName",
-        k.buyer_name AS "buyerName", i.id AS "catalogItemId", i.name AS "itemName", k.quantity, k.status,
+        k.buyer_name AS "buyerName", i.id AS "catalogItemId", coalesce((SELECT string_agg(l.quantity::text || ' x ' || l.item_name, ', ' ORDER BY l.item_name) FROM carnival.kitchen_order_lines l WHERE l.order_id = k.id), i.name) AS "itemName", k.quantity, k.status,
         CASE WHEN k.prize_claim_id IS NULL THEN 'direct' ELSE 'voucher' END AS kind, c.status AS "claimStatus",
         coalesce((k.status IN ('queued','preparing','ready')) AND
           ((k.prize_claim_id IS NULL AND t.status = 'sold') OR (c.status = 'redeemed' AND t.status = 'redeemed')), false)

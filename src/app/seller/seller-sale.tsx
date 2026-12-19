@@ -29,6 +29,7 @@ export function SalePanel({ orgId, receipt, clearReceipt, writes }: {
   const [chosenBatch, setBatch] = useState("");
   const [chosenBooth, setBooth] = useState("");
   const [chosenItem, setItem] = useState("");
+  const [quantities, setQuantities] = useState<Record<string, number>>({});
   const [invalid, setInvalid] = useState<Feedback | null>(null);
   const lookup = useTicketLookup(orgId);
   const receiptElement = useRef<HTMLDivElement>(null);
@@ -61,6 +62,9 @@ export function SalePanel({ orgId, receipt, clearReceipt, writes }: {
   const items = booth ? options!.catalogItems.filter((item) => item.boothId === booth.id
     && (food ? item.category === "food" || item.category === "drink" : item.category === "game_entry")) : [];
   const item = items.find(({ id }) => id === chosenItem);
+  const selectedItems = items.filter((choice) => (quantities[choice.id] ?? 0) > 0);
+  const foodCount = selectedItems.filter((choice) => choice.category === "food").reduce((sum, choice) => sum + quantities[choice.id], 0);
+  const total = selectedItems.reduce((sum, choice) => sum + choice.priceCents * quantities[choice.id], 0);
   const recheck = writes.state.phase === "rejected" && writes.state.recheckTicket;
   const ticket = !recheck && lookup.state.kind === "found" && !lookup.state.result.hasMore && lookup.state.result.tickets.length === 1
     ? lookup.state.result.tickets[0] : null;
@@ -93,20 +97,21 @@ export function SalePanel({ orgId, receipt, clearReceipt, writes }: {
       buyerField.current?.focus();
       return;
     }
-    if (food && !item) {
-      setInvalid({ title: "Select a priced food or drink item", tone: "warning" });
+    if (food && foodCount < 2) {
+      setInvalid({ title: "Select at least two food items", tone: "warning" });
       return;
     }
     setInvalid(null);
     writes.submit({ kind: "sale", body: {
       ...selection, buyerName: buyerName.trim(), boothId: booth.id,
-      ...(item ? { catalogItemId: item.id } : {}),
+      ...(food ? { items: selectedItems.map((choice) => ({ catalogItemId: choice.id, quantity: quantities[choice.id] })) } : item ? { catalogItemId: item.id } : {}),
     } });
   }
 
   function nextSale() {
     setExact("");
     setBuyerName("");
+    setQuantities({});
     lookup.clear();
     edit();
     focusBuyer.current = true;
@@ -119,7 +124,8 @@ export function SalePanel({ orgId, receipt, clearReceipt, writes }: {
       ["Booth", data.boothName], ["Buyer", data.buyerName], ["Recorded cash", formatAmount(data.cashAmountCents)],
       ["Recorded by", data.soldByName], ["Recorded at", <Time key="soldAt" value={data.soldAt} />],
     ];
-    if (data.catalogItemName) rows.splice(1, 0, ["Item", data.catalogItemName]);
+    if (data.items?.length) rows.splice(1, 0, ["Items", data.items.map((entry) => `${entry.quantity} × ${entry.name} (${formatAmount(entry.unitPriceCents)} each)`).join(", ")]);
+    else if (data.catalogItemName) rows.splice(1, 0, ["Item", data.catalogItemName]);
     return (
       <section className={`${styles.receipt} ${fresh ? styles.success : styles.warning}`} aria-labelledby="seller-sale-receipt" tabIndex={-1} ref={receiptElement}>
         <div role="status">
@@ -185,13 +191,13 @@ export function SalePanel({ orgId, receipt, clearReceipt, writes }: {
             <div className={styles.field}>
               <label htmlFor="seller-booth">Destination booth</label>
               <select id="seller-booth" value={booth?.id ?? ""} required onChange={(event) => {
-                setBooth(event.currentTarget.value); setItem(""); edit();
+                setBooth(event.currentTarget.value); setItem(""); setQuantities({}); edit();
               }}>
                 <option value="" disabled>Select a booth</option>
                 {options?.booths.map((choice) => <option key={choice.id} value={choice.id}>{choice.name}</option>)}
               </select>
             </div>
-            {booth && (items.length > 0 || food) && (
+            {booth && !food && items.length > 0 && (
               <div className={styles.field}>
                 <label htmlFor="seller-item">{food ? "Food or drink item" : "Catalog item (optional)"}</label>
                 <select id="seller-item" required={food} value={item?.id ?? ""} onChange={(event) => { setItem(event.currentTarget.value); edit(); }}>
@@ -201,14 +207,25 @@ export function SalePanel({ orgId, receipt, clearReceipt, writes }: {
               </div>
             )}
             {booth && !food && <p className={`${styles.price} ${styles.fullField}`}>Booth price: {booth.priceCents == null ? "Not configured - ask an administrator" : formatAmount(booth.priceCents)}. The server records the current price.</p>}
-            {food && item && <p className={`${styles.price} ${styles.fullField}`}>Catalog price: {formatAmount(item.priceCents)}. The server records the current price.</p>}
+            {food && <div className={`${styles.field} ${styles.fullField}`}>
+              <strong>Food and drinks</strong>
+              <small>Select at least two food items. Drinks do not count toward the minimum.</small>
+              {items.map((choice) => <div key={choice.id} className={styles.field}>
+                <label htmlFor={`quantity-${choice.id}`}>{choice.name} ({choice.category}) · {formatAmount(choice.priceCents)} each</label>
+                <input id={`quantity-${choice.id}`} type="number" min="0" max="99" step="1" inputMode="numeric" value={quantities[choice.id] ?? 0}
+                  onChange={(event) => { const value = event.currentTarget.value; setQuantities((old) => ({ ...old, [choice.id]: value === "" ? 0 : Math.max(0, Math.min(99, Math.floor(Number(value) || 0))) })); edit(); }} />
+              </div>)}
+              <p aria-live="polite">Food items: {foodCount} (minimum 2)</p>
+              <p className={styles.price}>Total: {formatAmount(total)}</p>
+              <small>The server confirms current prices when the sale is submitted.</small>
+            </div>}
           </div>
         </fieldset>
         {food && items.length === 0 && <Notice feedback={{ title: "No priced food or drink items at this booth", text: "An admin must add an active item before you can sell here.", tone: "warning" }} />}
         {invalid && <Notice feedback={invalid} alert />}
         <WriteFeedback state={writes.state} retry={writes.retry} detach={writes.detach} kind="sale" />
         {writes.state.phase !== "unconfirmed" && (
-          <button className={styles.primary} type="submit" disabled={blocked || !options || !booth || (!food && booth.priceCents == null) || (food && !item)
+          <button className={styles.primary} type="submit" disabled={blocked || !options || !booth || (!food && booth.priceCents == null) || (food && foodCount < 2)
             || (mode === "exact" && ticket?.status !== "available") || (mode === "next" && !batch)}>
             {mode === "next" ? "Assign next available" : "Confirm exact sale"}
           </button>

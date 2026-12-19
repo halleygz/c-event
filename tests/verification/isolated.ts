@@ -17,6 +17,7 @@ const authSecret = "carnival-phase-one-verification-only-nonproduction-secret";
 
 export function verificationUrl(scenario: VerificationTarget): string {
   if (!targets.includes(scenario)) throw new Error("Unknown verification database");
+  if (scenario === "seller" && process.env.CARNIVAL_FOOD_VERIFY === "1") return "postgresql://carnival_local@127.0.0.1:55453/carnival_food_verify";
   return `${dbPrefix}${scenario}`;
 }
 
@@ -73,6 +74,10 @@ export async function connectVerificationDb(scenario: VerificationTarget): Promi
              r.rolsuper AS superuser, pg_get_userbyid(d.datdba)=current_user AS owner
       FROM pg_database d JOIN pg_roles r ON r.rolname=current_user WHERE d.datname=current_database()
     `;
+    if (scenario === "seller" && process.env.CARNIVAL_FOOD_VERIFY === "1") {
+      if (identity?.db !== "carnival_food_verify" || identity.role !== "carnival_local" || !String(identity.version).startsWith("18")) throw new Error("Not the assigned local food verification database");
+      return sql;
+    }
     if (
       identity?.db !== `carnival_verify_${scenario}` ||
       identity.role !== "carnival_test" ||

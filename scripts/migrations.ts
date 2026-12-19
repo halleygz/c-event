@@ -4,7 +4,7 @@ import { Pool, type PoolClient } from "pg";
 import { readCatalog } from "./catalog";
 import { classifyAuth, MigrationPlanError } from "./auth-schema-contract";
 
-const files = ["001_auth_core.sql", "002_auth_organization.sql", "003_operations.sql", "004_booth_pricing_scores.sql"] as const;
+const files = ["001_auth_core.sql", "002_auth_organization.sql", "003_operations.sql", "004_booth_pricing_scores.sql", "005_food_order_lines.sql"] as const;
 
 async function loadMigration(file: typeof files[number]) {
   const sql = await readFile(new URL(`../migrations/${file}`, import.meta.url), "utf8");
@@ -82,6 +82,7 @@ export async function runMigrations(dbUrl: string, mode: "plan" | "apply" | "cor
       const plan = [
         profile === "fresh" ? "apply" : "adopt",
         profile === "organization" ? "adopt" : "apply",
+        "apply",
         "apply",
         "apply",
       ];

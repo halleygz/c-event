@@ -4,11 +4,12 @@ import { withNext } from "./runner";
 import { readSellerScope, sellerAccessDenials } from "./seller-access-gate";
 import { assertSellerFixture, seedSellerFixtures, sellerActors, sellerFixture } from "./seller-fixture";
 import { foodSaleAndVoid } from "./seller-food-gate";
+import { multiFoodGate } from "./food-multi-gate";
 import { sellerSignIn } from "./seller-http";
 import { pricingAndReplayScope, unsoldVoidGate } from "./seller-policy-gate";
 import { allocationBusyVsExhausted, concurrentExactSales, concurrentNextSales, sameKeySaleRaces } from "./seller-race-gate";
 
-const checks = ["auth", "read", "next", "exact", "idempotency", "busy", "pricing", "food", "unsold", "browser"];
+const checks = ["auth", "read", "next", "exact", "idempotency", "busy", "pricing", "food", "multifood", "unsold", "browser"];
 const { values, positionals } = parseArgs({
   options: {
     reset: { type: "boolean", default: false },
@@ -61,6 +62,7 @@ try {
       () => allocationBusyVsExhausted(db, f, one));
     await check("pricing", "pricing rules, zero cash, replay reauthorization and inactive assigned booth",
       () => pricingAndReplayScope(db, f, one, scoped));
+    await check("multifood", "multi-item food minimum, pricing, replay and void", async () => multiFoodGate(db, f, one, await sellerSignIn(sellerActors.wrongRole, org), await sellerSignIn(sellerActors.northOwner, org)));
     await check("food", "food order, late rollback of sale and cancellation, historical price, reasoned partial refund, no reuse",
       async () => foodSaleAndVoid(db, f, one, two, await sellerSignIn(sellerActors.northOwner, org)));
     await check("unsold", "reasoned unsold void without refund and redeemed-history protection", () => unsoldVoidGate(db, f, one));

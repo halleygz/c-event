@@ -17,6 +17,7 @@ const saleFields = {
   boothId: sellerId,
   catalogItemId: sellerId.optional(),
   cashAmountCents: cents.optional(),
+  items: z.array(z.strictObject({ catalogItemId: sellerId, quantity: z.int().min(1).max(1000) })).min(1).max(100).optional(),
 };
 const saleInput = z.discriminatedUnion("mode", [
   z.strictObject({ mode: z.literal("exact"), code: printedCode, ...saleFields }),
@@ -90,6 +91,7 @@ export function sellTicket(headers: Headers, body: unknown): Promise<MutationRes
   const payload = {
     ...(parsed.mode === "exact" ? { mode: parsed.mode, code: parsed.code } : { mode: parsed.mode, batchId: parsed.batchId }),
     buyerName, boothId, catalogItemId, cashAmountCents: manualPrice,
+    ...(parsed.items ? { items: parsed.items } : {}),
   };
   let booth: SaleBooth | undefined;
   return withIdempotentMutation(headers, permissions.sell, "seller.sale", payload, async (tx, actor) => {
@@ -99,9 +101,23 @@ export function sellTicket(headers: Headers, body: unknown): Promise<MutationRes
   }, async (tx, actor): Promise<SellerSaleReceipt> => {
     if (!booth) throw new Error("Sale booth scope was not established.");
     if (!booth.active) throw new OperationError(403, "INACTIVE_BOOTH", "Choose an active booth.");
-    const item = await getSaleItem(tx, actor, booth, catalogItemId);
-    const cashAmountCents = booth.type === "food" ? item?.priceCents : booth.priceCents;
+    if (booth.type !== "food" && parsed.items) throw conflict("INVALID_ITEMS", "Food selections require a food booth.");
+    const selections = parsed.items ?? [];
+    if (new Set(selections.map((entry) => entry.catalogItemId)).size !== selections.length) throw conflict("DUPLICATE_ITEM", "Each item may be selected only once.");
+    const lines: { catalogItemId: string; name: string; quantity: number; unitPriceCents: number; category: string }[] = [];
+    if (booth.type === "food") {
+      for (const entry of selections) {
+        const selectedItem = await getSaleItem(tx, actor, booth, entry.catalogItemId);
+        if (!selectedItem) throw conflict("FOOD_ITEM_REQUIRED", "Choose food items.");
+        lines.push({ catalogItemId: selectedItem.id, name: selectedItem.name, quantity: entry.quantity, unitPriceCents: selectedItem.priceCents, category: selectedItem.category });
+      }
+      if (lines.filter((line) => line.category === "food").reduce((sum, line) => sum + line.quantity, 0) < 2) throw conflict("FOOD_MINIMUM", "Select at least two food items.");
+    }
+    const item = booth.type === "food" ? await getSaleItem(tx, actor, booth, lines[0].catalogItemId) : await getSaleItem(tx, actor, booth, catalogItemId);
+    const saleCatalogItemId = booth.type === "food" ? item!.id : catalogItemId;
+    const cashAmountCents = booth.type === "food" ? lines.reduce((sum, line) => sum + line.quantity * line.unitPriceCents, 0) : booth.priceCents;
     if (cashAmountCents == null) throw conflict("BOOTH_PRICE_NOT_CONFIGURED", "Ask an administrator to set this booth price.");
+    if (!Number.isSafeInteger(cashAmountCents) || cashAmountCents > 2147483647) throw conflict("TOTAL_TOO_LARGE", "The order total is too large.");
     const ticket = parsed.mode === "exact"
       ? await lockExactSellerTicket(tx, actor, parsed.code)
       : await lockNextSellerTicket(tx, actor, parsed.batchId);
@@ -115,11 +131,11 @@ export function sellTicket(headers: Headers, body: unknown): Promise<MutationRes
         cash_amount_cents = $6, sold_by = $7, sold_at = clock_timestamp()
       WHERE org_id = $1 AND id = $2 AND status = 'available' AND booth_id IS NULL
       RETURNING sold_at AS "soldAt"`,
-    [actor.orgId, ticket.ticketId, buyerName, boothId, catalogItemId, cashAmountCents, actor.userId]);
+    [actor.orgId, ticket.ticketId, buyerName, boothId, saleCatalogItemId, cashAmountCents, actor.userId]);
     if (!sale) throw new Error("Locked ticket was not saleable.");
     await event(tx, actor, ticket.ticketId, "sold", boothId, {
       mode, code: ticket.code, batchId: ticket.batchId, previousStatus: "available", status: "sold",
-      buyerName, catalogItemId, cashAmountCents,
+      buyerName, catalogItemId: saleCatalogItemId, cashAmountCents, items: lines,
     });
     await event(tx, actor, ticket.ticketId, "booth_assigned", boothId, { boothId });
 
@@ -130,13 +146,14 @@ export function sellTicket(headers: Headers, body: unknown): Promise<MutationRes
         VALUES ($1, $2, $3, $4, $5, 1, clock_timestamp()) RETURNING id`,
       [actor.orgId, ticket.ticketId, boothId, buyerName, item.id]);
       kitchenOrderId = order.id;
+      for (const line of lines) await tx.query(`INSERT INTO carnival.kitchen_order_lines (order_id, catalog_item_id, item_name, quantity, unit_price_cents) VALUES ($1, $2, $3, $4, $5)`, [order.id, line.catalogItemId, line.name, line.quantity, line.unitPriceCents]);
       await event(tx, actor, ticket.ticketId, "kitchen_ordered", boothId, {
         orderId: order.id, catalogItemId: item.id, quantity: 1, status: "queued",
       });
     }
     return {
       ticketId: ticket.ticketId, batchId: ticket.batchId, code: ticket.code, serialNumber: ticket.serialNumber,
-      status: "sold", buyerName, boothId, boothName: booth.name, catalogItemId, catalogItemName: item?.name ?? null,
+      status: "sold", buyerName, boothId, boothName: booth.name, catalogItemId: saleCatalogItemId, catalogItemName: item?.name ?? null, items: lines,
       cashAmountCents, soldAt: sale.soldAt.toISOString(), soldByName: actor.name, kitchenOrderId,
     };
   });

@@ -24,3 +24,7 @@ Phase gates are checked in order. Database fixtures and destructive checks are f
 ## Booth pricing and scored prizes (in progress)
 
 Additive migration 004 and application changes are prepared but not applied to Neon. Existing booth prices require configuration. Scored prizes support catalog and bonus rewards; pre-upgrade queued prize actions without scores require reconciliation. Typecheck and existing unit tests passed; isolated PostgreSQL and browser verification remain required. Do not deploy or apply the migration until those checks pass and the target is confirmed.
+
+## Multi-item food sales (feature branch)
+
+Migration 005 was tested on a local point-in-time PostgreSQL 18 snapshot and preserved row contents in all 20 existing application and auth tables. The source remained active and changed after the snapshot. Dedicated route-handler tests on disposable local PostgreSQL passed for minimum food quantity, pricing, line snapshots, replay, concurrent sale and kitchen delivery, voids, and reconciliation. Production build and unit tests passed; browser testing remains outstanding. The source migration ledger has an existing checksum mismatch for 003_operations.sql; normal migration is blocked pending investigation. No live migration was applied.

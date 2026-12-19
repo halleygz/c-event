@@ -21,7 +21,9 @@ export function waitForBlockedBy(observer: SQL, blocker: number, label: string) 
 
 async function assertSellerDb(db: SQL) {
   const [row] = await db`SELECT current_database() AS db, current_user AS role`;
-  assert.deepEqual({ ...row }, { db: "carnival_verify_seller", role: "carnival_test" });
+  assert.deepEqual({ ...row }, process.env.CARNIVAL_FOOD_VERIFY === "1"
+    ? { db: "carnival_food_verify", role: "carnival_local" }
+    : { db: "carnival_verify_seller", role: "carnival_test" });
 }
 
 /**

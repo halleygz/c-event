@@ -9,13 +9,16 @@ import { configureVerificationProcess, sellerOrigin } from "./isolated";
 export async function withSellerRouteHandlers(test: () => Promise<void>) {
   await assertPortFree(sellerOrigin);
   configureVerificationProcess("seller");
-  const [auth, options, tickets, sales, voids, adminCatalog, db] = await Promise.all([
+  const [auth, options, tickets, sales, voids, adminCatalog, kitchenOrders, kitchenTransitions, reconciliation, db] = await Promise.all([
     import("../../src/app/api/auth/[...all]/route"),
     import("../../src/app/api/seller/options/route"),
     import("../../src/app/api/seller/tickets/route"),
     import("../../src/app/api/seller/sales/route"),
     import("../../src/app/api/seller/voids/route"),
     import("../../src/app/api/admin/[resource]/[[...target]]/route"),
+    import("../../src/app/api/kitchen/orders/route"),
+    import("../../src/app/api/kitchen/transitions/route"),
+    import("../../src/app/api/admin/reconciliation/route"),
     import("../../src/server/db"),
   ]);
   const handlers = new Map<string, (request: Request) => Promise<Response>>([
@@ -23,6 +26,9 @@ export async function withSellerRouteHandlers(test: () => Promise<void>) {
     ["GET /api/seller/tickets", tickets.GET],
     ["POST /api/seller/sales", sales.POST],
     ["POST /api/seller/voids", voids.POST],
+    ["GET /api/admin/reconciliation", reconciliation.GET],
+    ["GET /api/kitchen/orders", kitchenOrders.GET],
+    ["POST /api/kitchen/transitions", kitchenTransitions.POST],
   ]);
   const { hostname, port } = new URL(sellerOrigin);
   const server = Bun.serve({

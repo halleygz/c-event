@@ -16,7 +16,7 @@ export async function foodSaleAndVoid(
   const org = f.org.north;
   const code = "MENU-0001";
   const buyerName = "Phase 3 Food Sale Fixture";
-  const body: SellerSale = { mode: "exact", code, buyerName, boothId: f.booths.kitchen, catalogItemId: f.items.tea };
+  const body: SellerSale = { mode: "exact", code, buyerName, boothId: f.booths.kitchen, items: [{ catalogItemId: f.items.tea, quantity: 1 }, { catalogItemId: f.items.popcorn, quantity: 2 }] };
   await withFailingSellerReceipt(db, failFoodReceiptKey, () => noSellerWrites(db, "food sale rollback late in receipt transaction", async () => {
     await opError(await postSale(actor, org, failFoodReceiptKey, body), 503, "RETRY_LATER");
   }));
@@ -33,7 +33,7 @@ export async function foodSaleAndVoid(
     cents: sold.ticket.cash_amount_cents, item: sold.ticket.catalog_item_id, isPrize: sold.ticket.is_prize_ticket,
   }, {
     status: "sold", actor: f.actors.sellerA, buyer: buyerName, booth: f.booths.kitchen,
-    cents: itemDefs.tea.cents, item: f.items.tea, isPrize: false,
+    cents: (itemDefs.tea.cents + 2 * itemDefs.popcorn.cents), item: f.items.tea, isPrize: false,
   });
   assert.ok(sold.ticket.sold_at, "sold timestamp not recorded");
   assert.equal(sold.orders.length, 1);
@@ -50,7 +50,7 @@ export async function foodSaleAndVoid(
   assert.deepEqual([
     confirmed.code, confirmed.status, confirmed.soldByName, confirmed.ticketId, confirmed.batchId, confirmed.serialNumber,
     confirmed.kitchenOrderId, confirmed.cashAmountCents, Date.parse(confirmed.soldAt),
-  ], [code, "sold", sellerActors.sellerA.name, sold.ticket.id, f.batches.MENU, 1, order.id, itemDefs.tea.cents, Date.parse(sold.ticket.sold_at)]);
+  ], [code, "sold", sellerActors.sellerA.name, sold.ticket.id, f.batches.MENU, 1, order.id, (itemDefs.tea.cents + 2 * itemDefs.popcorn.cents), Date.parse(sold.ticket.sold_at)]);
   const [receipt] = await sellerReceipts(db, org, failFoodReceiptKey);
   assert.deepEqual(receipt.response, confirmed);
   await noSellerWrites(db, "successful food sale retry", async () => {
@@ -61,13 +61,13 @@ export async function foodSaleAndVoid(
   await writeOk(adminChange(owner, org, `catalog/${f.items.tea}`, "verify-seller-catalog-reprice", { priceCents: 875 }, "PATCH"),
     200, "edit current tea price after recording sale");
   const afterReprice = await readTicketGraph(db, org, code);
-  assert.equal(afterReprice.ticket.cash_amount_cents, itemDefs.tea.cents);
+  assert.equal(afterReprice.ticket.cash_amount_cents, (itemDefs.tea.cents + 2 * itemDefs.popcorn.cents));
   assert.deepEqual(await sellerMutationOk(await postSale(actor, org, failFoodReceiptKey, body), 200, true), confirmed);
   await noSellerWrites(db, "invalid sold ticket voids", async () => {
     await opError(await postVoid(remediator, org, "verify-seller-missing-void-reason", { code, reason: " " }),
       400, "INVALID_INPUT");
     await opError(await postVoid(remediator, org, "verify-seller-excess-refund",
-      { code, reason: "Above recorded price, below current price", refundAmountCents: 600 }), 409, "INVALID_REFUND");
+      { code, reason: "Above recorded price, below current price", refundAmountCents: 1200 }), 409, "INVALID_REFUND");
   });
   const key = failVoidReceiptKey;
   const voidInput = { code, reason: "Guest returned an unserved tea ticket", refundAmountCents: 250 };
@@ -81,7 +81,7 @@ export async function foodSaleAndVoid(
     soldAt: voided.ticket.sold_at, actor: voided.ticket.voided_by, reason: voided.ticket.void_reason,
     refund: voided.ticket.refund_amount_cents,
   }, {
-    status: "voided", amount: itemDefs.tea.cents, buyer: buyerName, soldAt: sold.ticket.sold_at,
+    status: "voided", amount: (itemDefs.tea.cents + 2 * itemDefs.popcorn.cents), buyer: buyerName, soldAt: sold.ticket.sold_at,
     actor: f.actors.sellerB, reason: voidInput.reason, refund: 250,
   });
   assert.ok(voided.ticket.voided_at);
@@ -94,17 +94,18 @@ export async function foodSaleAndVoid(
   assert.equal(recorded[0].actor_user_id, f.actors.sellerB);
   assert.deepEqual(recorded[0].metadata, {
     code, status: "voided", previousStatus: "sold", reason: voidInput.reason,
-    cashAmountCents: itemDefs.tea.cents, refundAmountCents: 250, cancelledKitchenOrderId: order.id,
+    cashAmountCents: (itemDefs.tea.cents + 2 * itemDefs.popcorn.cents), refundAmountCents: 250, cancelledKitchenOrderId: order.id,
+    actorName: sellerActors.sellerB.name, cancelledClaimIds: [], cancelledKitchenOrderIds: [order.id], voidedBonusCodes: [],
   });
   const cancellation = voided.events.find((row: { event_type: string }) => row.event_type === "kitchen_status_changed");
   assert.deepEqual(cancellation?.metadata, {
-    orderId: order.id, previousStatus: "queued", status: "cancelled", kind: "ticket_void", reason: voidInput.reason,
+    orderId: order.id, previousStatus: "queued", status: "cancelled", kind: "ticket_void", reason: voidInput.reason, actorName: sellerActors.sellerB.name, claimId: null,
   });
   assert.deepEqual([
     voidedResponse.code, voidedResponse.status, voidedResponse.voidedByName, voidedResponse.previousStatus,
     voidedResponse.cashAmountCents, voidedResponse.refundAmountCents, voidedResponse.reason,
     voidedResponse.cancelledKitchenOrderId, Date.parse(voidedResponse.voidedAt),
-  ], [code, "voided", sellerActors.sellerB.name, "sold", 475, 250, voidInput.reason, order.id, Date.parse(voided.ticket.voided_at)]);
+  ], [code, "voided", sellerActors.sellerB.name, "sold", 1075, 250, voidInput.reason, order.id, Date.parse(voided.ticket.voided_at)]);
   await noSellerWrites(db, "void replay and resale attempt", async () => {
     assert.deepEqual(await sellerMutationOk(await postVoid(remediator, org, key, voidInput), 200, true), voidedResponse);
     const refused = await opError(await postSale(actor, org, "verify-seller-resale-void", body), 409, "TICKET_NOT_AVAILABLE");

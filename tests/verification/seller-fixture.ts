@@ -247,8 +247,8 @@ export async function seedSellerFixtures(allowReset = false) {
     for (const key of Object.keys(boothDefs) as (keyof typeof boothDefs)[]) {
       const def = boothDefs[key];
       const [{ id }] = await db`
-        INSERT INTO carnival.booths (org_id,name,type,active,created_at)
-        VALUES (${key === "foreign" ? org.south : org.north},${def.name},${def.type},${def.active},${t0}::timestamptz) RETURNING id
+        INSERT INTO carnival.booths (org_id,name,type,active,created_at,price_cents)
+        VALUES (${key === "foreign" ? org.south : org.north},${def.name},${def.type},${def.active},${t0}::timestamptz,1250) RETURNING id
       `;
       booths[key] = id;
     }
