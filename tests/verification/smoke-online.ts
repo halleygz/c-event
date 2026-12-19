@@ -77,7 +77,7 @@ export async function onlineSmokeTransactions(db: SQL, f: SmokeFixture) {
 
   const kitchen = await smokeJar(f, "kitchen");
   for (const [from, to] of [["queued", "preparing"], ["preparing", "ready"], ["ready", "delivered"]] as const) {
-    const step = await stationOk<KitchenTransitionReceipt>(await kitchenTransition(kitchen, org, `smoke-kitchen-${to}`,
+    const step: KitchenTransitionReceipt = await stationOk<KitchenTransitionReceipt>(await kitchenTransition(kitchen, org, `smoke-kitchen-${to}`,
       { orderId: tea.kitchenOrderId, expectedStatus: from, nextStatus: to }), 200, `cash food order ${from} → ${to}`);
     assert.deepEqual([step.code, step.previousStatus, step.status], [tea.code, from, to]);
   }
