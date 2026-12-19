@@ -68,26 +68,83 @@ function isEntry(value: unknown): value is SyncEntry {
     && typeof value.tries === "number" && typeof value.nextAt === "number" && typeof value.retryAfter === "number";
 }
 
-export function readQueue(key: string): SyncEntry[] {
-  const json = localStorage.getItem(key);
-  if (json === null) return [];
-  const rows: unknown = JSON.parse(json);
-  if (!Array.isArray(rows) || !rows.every(isEntry)) throw new Error("Saved sync data could not be read safely.");
-  return rows;
+const DATABASE = "carnival-operational-sync";
+const STORE = "queues";
+export const QUEUE_CHANGED = "carnival:operational-sync:changed:v1";
+let database: Promise<IDBDatabase> | null = null;
+
+function request<T>(req: IDBRequest<T>) {
+  return new Promise<T>((resolve, reject) => {
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
 }
 
-// Every read/modify/write is a short lock, separate from the network runner.
-// The latter can be waiting for the server while other tabs durably enqueue.
-export function editQueue<T>(key: string, edit: (rows: SyncEntry[]) => { result: T; changed?: true }): Promise<T> {
-  return navigator.locks.request(`${key}:storage`, () => {
-    const rows = readQueue(key);
-    const { result, changed } = edit(rows);
-    if (changed) {
-      if (rows.length) localStorage.setItem(key, JSON.stringify(rows));
-      else localStorage.removeItem(key);
-    }
-    return result;
+function open() {
+  database ??= new Promise<IDBDatabase>((resolve, reject) => {
+    const req = indexedDB.open(DATABASE, 1);
+    req.onupgradeneeded = () => { req.result.createObjectStore(STORE); };
+    req.onsuccess = () => {
+      req.result.onversionchange = () => { req.result.close(); database = null; };
+      resolve(req.result);
+    };
+    req.onerror = () => reject(req.error);
+    req.onblocked = () => reject(new Error("Sync storage is blocked by another tab."));
+  }).catch((error: unknown) => {
+    database = null;
+    throw error;
   });
+  return database;
+}
+
+function rowsOf(value: unknown): SyncEntry[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || !value.every(isEntry)) throw new Error("Saved sync data could not be read safely.");
+  return value;
+}
+
+export async function readQueue(key: string): Promise<SyncEntry[]> {
+  const store = (await open()).transaction(STORE, "readonly").objectStore(STORE);
+  return rowsOf(await request(store.get(key)));
+}
+
+// IndexedDB readwrite transactions on one store are serialized across tabs,
+// unlike localStorage, whose cross-process updates are not ordered by locks.
+// The edit must stay synchronous so the transaction cannot auto-commit early.
+export async function editQueue<T>(key: string, edit: (rows: SyncEntry[]) => { result: T; changed?: true }): Promise<T> {
+  const tx = (await open()).transaction(STORE, "readwrite");
+  const store = tx.objectStore(STORE);
+  const done = new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error ?? new Error("Sync storage transaction aborted."));
+  });
+  let outcome: { result: T; changed?: true } | undefined;
+  let failure: unknown;
+  const get = store.get(key);
+  get.onsuccess = () => {
+    try {
+      const rows = rowsOf(get.result);
+      outcome = edit(rows);
+      if (outcome.changed) {
+        if (rows.length) store.put(rows, key);
+        else store.delete(key);
+      }
+    } catch (error) {
+      failure = error;
+      tx.abort();
+    }
+  };
+  await done.catch((error: unknown) => { throw failure ?? error; });
+  if (!outcome) throw new Error("Sync storage transaction did not run.");
+  if (outcome.changed) {
+    try {
+      const channel = new BroadcastChannel(QUEUE_CHANGED);
+      channel.postMessage(null);
+      channel.close();
+    } catch { /* Other tabs also poll. */ }
+  }
+  return outcome.result;
 }
 
 export function enqueue(key: string, intent: PendingIntent) {

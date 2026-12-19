@@ -36,6 +36,11 @@ const connectivity = {
   expired: "Session expired", scope: "Active operator or event changed", access: "Staff access unavailable",
 };
 
+function recordedAt(value: string) {
+  const date = new Date(value);
+  return Number.isNaN(date.valueOf()) ? value : date.toLocaleString();
+}
+
 function SyncStatus() {
   const { snapshot, runner } = useOperationalSync();
   const [message, setMessage] = useState("");
@@ -73,8 +78,11 @@ function SyncStatus() {
           {!!cause.details && <dl>{[
             ["code", "Printed ticket"], ["status", "Server status"], ["actorName", "Recorded by"], ["at", "Recorded at"],
             ["boothName", "Destination booth"], ["orderId", "Order"], ["claimId", "Claim"], ["batchId", "Printed batch"],
-          ].map(([field, label]) => typeof cause.details?.[field] === "string"
-            ? <div key={field}><dt>{label}</dt><dd>{cause.details[field]}</dd></div> : null)}</dl>}
+          ].map(([field, label]) => {
+            const value = cause.details?.[field];
+            return typeof value === "string"
+              ? <div key={field}><dt>{label}</dt><dd>{field === "at" ? recordedAt(value) : value}</dd></div> : null;
+          })}</dl>}
           <button type="button" className="quiet" disabled={working || snapshot.connection !== "online"}
             onClick={() => void acknowledge(key)}>Acknowledge conflict</button>
         </article>

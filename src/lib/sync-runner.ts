@@ -1,5 +1,5 @@
 import {
-  ACCOUNT_CHANGE_KEY, RUNNER_LOCK, conflictEntry, confirmedEnvelope, editQueue, enqueue, prepare, queueKey, readQueue, record,
+  ACCOUNT_CHANGE_KEY, QUEUE_CHANGED, RUNNER_LOCK, conflictEntry, confirmedEnvelope, editQueue, enqueue, prepare, queueKey, readQueue, record,
   type PendingIntent, type ServerCause, type SyncConflict, type SyncPath, type SyncScope,
 } from "./sync-queue";
 
@@ -58,8 +58,12 @@ export class SyncRunner {
   private active = false;
   private generation = 0;
   private lockScope = false;
+  private reconnected = false;
   private connection: Connection = "checking";
   private timer: ReturnType<typeof setInterval> | undefined;
+  private channel: BroadcastChannel | null = null;
+  private published = 0;
+  private latest: Promise<void> = Promise.resolve();
   private supervisor: Promise<Connection> | null = null;
 
   constructor(private readonly scope: SyncScope, private readonly publish: (state: SyncSnapshot) => void) {
@@ -68,7 +72,7 @@ export class SyncRunner {
 
   start() {
     this.active = true;
-    window.addEventListener("online", this.wake);
+    window.addEventListener("online", this.online);
     window.addEventListener("offline", this.offline);
     window.addEventListener("focus", this.wake);
     window.addEventListener("pagehide", this.pagehide);
@@ -76,6 +80,10 @@ export class SyncRunner {
     document.addEventListener("visibilitychange", this.visibility);
     window.addEventListener("storage", this.storage);
     window.addEventListener(ACCOUNT_CHANGE_KEY, this.invalidate);
+    try {
+      this.channel = new BroadcastChannel(QUEUE_CHANGED);
+      this.channel.onmessage = () => this.update();
+    } catch { /* The idle poll still refreshes counts. */ }
     this.timer = setInterval(this.wake, idlePoll);
     this.wake();
   }
@@ -84,7 +92,7 @@ export class SyncRunner {
     this.active = false;
     this.generation++;
     clearInterval(this.timer);
-    window.removeEventListener("online", this.wake);
+    window.removeEventListener("online", this.online);
     window.removeEventListener("offline", this.offline);
     window.removeEventListener("focus", this.wake);
     window.removeEventListener("pagehide", this.pagehide);
@@ -92,16 +100,23 @@ export class SyncRunner {
     document.removeEventListener("visibilitychange", this.visibility);
     window.removeEventListener("storage", this.storage);
     window.removeEventListener(ACCOUNT_CHANGE_KEY, this.invalidate);
+    this.channel?.close();
+    this.channel = null;
   }
 
   private storage = (event: StorageEvent) => {
     if (event.key === ACCOUNT_CHANGE_KEY) this.invalidate();
-    else if (event.key === this.key || event.key === null) this.update();
   };
   private pagehide = () => { this.generation++; };
   private visibility = () => {
     if (document.visibilityState !== "visible") this.generation++;
     else this.wake();
+  };
+  // Transport backoff is moot once the browser reports a new connection;
+  // a server Retry-After still applies.
+  private online = () => {
+    this.reconnected = true;
+    this.wake();
   };
   private offline = () => {
     this.generation++;
@@ -116,26 +131,28 @@ export class SyncRunner {
     this.wake();
   };
 
-  private update() {
-    if (!this.active) return;
-    let unavailable = !navigator.locks;
-    let pending: string[] = [];
-    let conflicts: SyncConflict[] = [];
+  /** Resolves after a snapshot at least as new as this call is published. */
+  private update(): Promise<void> {
+    if (!this.active) return Promise.resolve();
+    const ticket = ++this.published;
+    const connection = this.connection;
+    const locked = this.lockScope;
     // Never look up another operator/event's queue. If the mounted scope is
     // known stale, suppress its records until it is verified again.
-    if (!this.lockScope && this.connection !== "checking") {
-      try {
-        for (const row of readQueue(this.key)) {
-          if (row.state === "pending") pending.push(row.key);
-          else conflicts.push(row);
-        }
-      } catch {
-        unavailable = true;
-        pending = [];
-        conflicts = [];
+    const read = locked ? Promise.resolve(null) : readQueue(this.key);
+    const done = read.then((rows) => ({ rows, unavailable: !navigator.locks || typeof indexedDB === "undefined" }),
+      () => ({ rows: null, unavailable: true })).then(({ rows, unavailable }) => {
+      if (!this.active || ticket !== this.published) return;
+      const pending: string[] = [];
+      const conflicts: SyncConflict[] = [];
+      for (const row of rows ?? []) {
+        if (row.state === "pending") pending.push(row.key);
+        else conflicts.push(row);
       }
-    }
-    this.publish({ connection: this.connection, locked: this.lockScope, unavailable, pending, conflicts });
+      this.publish({ connection, locked, unavailable, pending, conflicts });
+    }).then(() => ticket === this.published ? undefined : this.latest);
+    this.latest = done;
+    return done;
   }
 
   private pause(reason: Connection) {
@@ -177,14 +194,17 @@ export class SyncRunner {
 
   private wake = () => {
     if (!this.active) return;
-    void this.verifyScope().then((status) => {
-      if (status === "online" && readQueue(this.key)[0]?.state === "pending") return this.run();
+    void this.verifyScope().then(async (status) => {
+      this.update();
+      if (status === "online" && (await readQueue(this.key))[0]?.state === "pending") return this.run();
     }).catch(() => this.update());
   };
 
   async submit(path: SyncPath, input: object, verify: (data: unknown) => boolean, printedCode?: string): Promise<SyncResult> {
     if (!this.active || this.lockScope) return { phase: "not-saved", message: "Open this station under the correct operator and event before saving a new action." };
-    if (!navigator.locks) return { phase: "not-saved", message: "Use a browser with Web Locks to safely save or send actions." };
+    if (!navigator.locks || typeof indexedDB === "undefined") {
+      return { phase: "not-saved", message: "Use a browser with Web Locks and IndexedDB to safely save or send actions." };
+    }
     const generation = this.generation;
     const started = performance.now();
     const eligible = navigator.onLine && document.visibilityState === "visible";
@@ -192,10 +212,10 @@ export class SyncRunner {
     try {
       stored = await enqueue(this.key, prepare(path, input, printedCode));
     } catch {
-      this.update();
+      await this.update();
       return { phase: "not-saved", message: "The action could not be saved locally. Check browser storage and resolve any existing queue before trying again. Nothing was sent for this action." };
     }
-    this.update();
+    await this.update();
     const direct = stored.first && eligible ? { key: stored.key, generation, started } : undefined;
     // A known offline tab does not fetch. Opening the station before going
     // offline is enough to save work; reconnection always verifies identity.
@@ -215,11 +235,11 @@ export class SyncRunner {
         rows.shift();
         return { result: true, changed: true };
       });
-      this.update();
+      await this.update();
       if (removed) this.wake();
       return removed;
     } catch {
-      this.update();
+      await this.update();
       return false;
     }
   }
@@ -260,11 +280,12 @@ export class SyncRunner {
         // On a manual attempt, do not drain unrelated work or bypass a
         // conflict, ordering, or an explicit Retry-After.
         while (this.active && !this.lockScope) {
-          const intent = readQueue(this.key)[0];
+          const intent = (await readQueue(this.key))[0];
           if (!intent) return key ? { phase: "gone" } : undefined;
           if (intent.state === "conflict") return key === intent.key ? { phase: "conflict", cause: intent.cause } : undefined;
-          if ((key && key !== intent.key) || (manual ? intent.retryAfter : intent.nextAt) > Date.now()) return;
+          if ((key && key !== intent.key) || (manual || this.reconnected ? intent.retryAfter : intent.nextAt) > Date.now()) return;
           if (await this.verifyScope() !== "online" || !this.active || this.lockScope) return;
+          this.reconnected = false;
           let result: Attempt;
           try {
             result = await this.send(intent, key ? verify : undefined);
@@ -288,7 +309,7 @@ export class SyncRunner {
             return { result: undefined, changed: true };
           });
           if (result.phase === "retry" && !result.cause) this.connection = navigator.onLine ? "unreachable" : "offline";
-          this.update();
+          await this.update();
           if (result.phase === "retry") return { phase: "queued", key: intent.key, cause: result.cause };
           if (result.phase === "conflict") return result;
           if (key) {
@@ -303,7 +324,7 @@ export class SyncRunner {
         }
       });
     } catch {
-      this.update();
+      await this.update();
     }
   }
 }

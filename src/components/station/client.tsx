@@ -179,6 +179,7 @@ export function useStationWrite<T>(verify: (data: unknown, intent: Intent) => da
     },
     retry: queue.retry,
     clear: () => queue.clear(),
+    detach: () => queue.clear(true),
   };
 }
 
@@ -190,6 +191,7 @@ export function WriteNotice<T>({ write }: { write: ReturnType<typeof useStationW
   if (write.state.phase === "unconfirmed") return <>
     <Notice alert message={{ title: "Outcome unconfirmed", text: `${write.state.message?.text ?? "Saved for sync."} Do not accept or hand over anything. This action will retry automatically when possible.`, tone: "warning" }} />
     <button ref={retry} type="button" className={styles.primary} onClick={write.retry}>Retry same request</button>
+    <button type="button" className={styles.secondary} onClick={write.detach}>Leave action queued</button>
   </>;
   if (write.state.phase === "rejected") return <Notice alert message={write.state.message} />;
   return null;
