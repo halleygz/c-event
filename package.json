@@ -1,0 +1,43 @@
+{
+  "name": "carnival-operations",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.5.0",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint .",
+    "typecheck": "next typegen && tsc --noEmit",
+    "check": "bun run lint && bun run typecheck",
+    "test": "bun --conditions=react-server test",
+    "auth:generate": "bun scripts/generate-auth.ts",
+    "db:inspect": "bun scripts/inspect-db.ts",
+    "db:migrate": "bun scripts/migrate-db.ts",
+    "db:test:setup": "bun scripts/setup-test-db.ts",
+    "operator:bootstrap": "bun --conditions=react-server scripts/bootstrap-operator.ts"
+  },
+  "dependencies": {
+    "better-auth": "1.7.31",
+    "kysely": "0.29.10",
+    "next": "16.5.3",
+    "pg": "8.23.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "server-only": "0.0.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/bun": "1.5.0",
+    "@types/node": "22.20.8",
+    "@types/pg": "8.23.1",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "auth": "1.7.31",
+    "eslint": "9.39.5",
+    "eslint-config-next": "16.5.3",
+    "typescript": "5.9.3"
+  }
+}
