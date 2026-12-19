@@ -97,11 +97,19 @@ export class VerificationHttp {
     return headers;
   }
 
-  async request(path: string, json?: unknown): Promise<Response> {
+  async request(
+    path: string,
+    json?: unknown,
+    additionalHeaders: Record<string, string | null> = {},
+  ): Promise<Response> {
     const url = new URL(path, appOrigin);
     if (url.origin !== appOrigin) throw new Error("Verification is loopback-only");
     const headers = this.sessionHeaders;
     if (json !== undefined) headers.set("Content-Type", "application/json");
+    for (const [name, value] of Object.entries(additionalHeaders)) {
+      if (value === null) headers.delete(name);
+      else headers.set(name, value);
+    }
     const response = await fetch(url, {
       method: json === undefined ? "GET" : "POST",
       headers,
