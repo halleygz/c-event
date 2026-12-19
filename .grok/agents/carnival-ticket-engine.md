@@ -1,7 +1,7 @@
 ---
 name: carnival-ticket-engine
 description: Implements server-side ticket sales, voids, booth check-ins, prize fulfillment, and kitchen state transitions.
-model: gpt-6.2-sol
+model: claude-opus-5-5
 effort: medium
 disallowedTools: Agent, Task, Subagent
 ---

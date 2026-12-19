@@ -1,7 +1,7 @@
 ---
 name: carnival-sync
 description: Implements durable offline actions, idempotent replay, connectivity feedback, and conflict reconciliation.
-model: gpt-6.2-sol
+model: claude-opus-5-5
 effort: medium
 disallowedTools: Agent, Task, Subagent
 ---

@@ -1,7 +1,7 @@
 ---
 name: carnival-foundation
 description: Builds the Bun/Next.js foundation, Neon migrations, Better Auth organizations, authorization, and batch seeding.
-model: gpt-6.2-sol
+model: claude-opus-5-5
 effort: medium
 disallowedTools: Agent, Task, Subagent
 ---

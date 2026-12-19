@@ -1,7 +1,7 @@
 ---
 name: carnival-admin
 description: Builds protected login and admin routes, event configuration, staff management, audit, and reconciliation exports.
-model: gpt-6.1-terra
+model: claude-opus-4-8
 effort: medium
 disallowedTools: Agent, Task, Subagent
 ---

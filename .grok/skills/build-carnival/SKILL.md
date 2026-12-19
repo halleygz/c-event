@@ -2,7 +2,7 @@
 name: build-carnival
 description: Start or resume the five-phase Carnival build as the carnival-supervisor, delegating to the carnival-* subagents. Use on /build-carnival or when asked to continue the Carnival build.
 argument-hint: optional focus or instructions
-model: gpt-6.2-sol
+model: claude-opus-5-5
 effort: medium
 ---
 

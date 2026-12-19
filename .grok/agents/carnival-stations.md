@@ -1,7 +1,7 @@
 ---
 name: carnival-stations
 description: Builds phone-first seller, booth, prize desk, and kitchen screens using the verified server contracts.
-model: gpt-6.1-terra
+model: claude-opus-4-8
 effort: medium
 disallowedTools: Agent, Task, Subagent
 ---

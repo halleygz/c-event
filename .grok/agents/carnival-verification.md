@@ -1,7 +1,7 @@
 ---
 name: carnival-verification
 description: Independently checks each phase and owns regression and end-to-end smoke tests against safe local or Neon test data.
-model: gpt-6.2-sol
+model: claude-opus-5-5
 effort: medium
 disallowedTools: Agent, Task, Subagent
 ---
