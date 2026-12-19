@@ -21,8 +21,7 @@ const saleFields = {
 const saleInput = z.discriminatedUnion("mode", [
   z.strictObject({ mode: z.literal("exact"), code: printedCode, ...saleFields }),
   z.strictObject({ mode: z.literal("next"), batchId: sellerId, ...saleFields }),
-]).refine((value) => value.catalogItemId === undefined
-  ? value.cashAmountCents !== undefined : value.cashAmountCents === undefined);
+]);
 const voidInput = z.strictObject({
   code: printedCode, reason: sellerText(500), refundAmountCents: cents.default(0),
 });
@@ -101,8 +100,8 @@ export function sellTicket(headers: Headers, body: unknown): Promise<MutationRes
     if (!booth) throw new Error("Sale booth scope was not established.");
     if (!booth.active) throw new OperationError(403, "INACTIVE_BOOTH", "Choose an active booth.");
     const item = await getSaleItem(tx, actor, booth, catalogItemId);
-    const cashAmountCents = item?.priceCents ?? manualPrice;
-    if (cashAmountCents === null) throw new Error("Sale amount was not established.");
+    const cashAmountCents = booth.type === "food" ? item?.priceCents : booth.priceCents;
+    if (cashAmountCents == null) throw conflict("BOOTH_PRICE_NOT_CONFIGURED", "Ask an administrator to set this booth price.");
     const ticket = parsed.mode === "exact"
       ? await lockExactSellerTicket(tx, actor, parsed.code)
       : await lockNextSellerTicket(tx, actor, parsed.batchId);

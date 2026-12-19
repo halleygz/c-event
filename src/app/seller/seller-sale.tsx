@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { SellerBatch, SellerMutationResponse, SellerOptions, SellerSaleInput, SellerSaleReceipt } from "@/lib/seller-contract";
 import { getSellerData } from "./seller-api";
-import { amountCents, Details, errorFeedback, formatAmount, Notice, Time, type Feedback } from "./seller-feedback";
+import { Details, errorFeedback, formatAmount, Notice, Time, type Feedback } from "./seller-feedback";
 import { LookupResults, SearchField, Segments, useTicketLookup } from "./seller-search";
 import { isOutstanding, WriteFeedback, type WriteControls } from "./seller-write";
 import styles from "./seller.module.css";
@@ -29,7 +29,6 @@ export function SalePanel({ orgId, receipt, clearReceipt, writes }: {
   const [chosenBatch, setBatch] = useState("");
   const [chosenBooth, setBooth] = useState("");
   const [chosenItem, setItem] = useState("");
-  const [amount, setAmount] = useState("");
   const [invalid, setInvalid] = useState<Feedback | null>(null);
   const lookup = useTicketLookup(orgId);
   const receiptElement = useRef<HTMLDivElement>(null);
@@ -98,22 +97,16 @@ export function SalePanel({ orgId, receipt, clearReceipt, writes }: {
       setInvalid({ title: "Select a priced food or drink item", tone: "warning" });
       return;
     }
-    const cents = item ? undefined : amountCents(amount);
-    if (cents === null) {
-      setInvalid({ title: "Enter a valid cash amount", text: "Use up to two decimal places, for example 4.50 or 0.00.", tone: "warning" });
-      return;
-    }
     setInvalid(null);
     writes.submit({ kind: "sale", body: {
       ...selection, buyerName: buyerName.trim(), boothId: booth.id,
-      ...(item ? { catalogItemId: item.id } : { cashAmountCents: cents }),
+      ...(item ? { catalogItemId: item.id } : {}),
     } });
   }
 
   function nextSale() {
     setExact("");
     setBuyerName("");
-    setAmount("");
     lookup.clear();
     edit();
     focusBuyer.current = true;
@@ -192,7 +185,7 @@ export function SalePanel({ orgId, receipt, clearReceipt, writes }: {
             <div className={styles.field}>
               <label htmlFor="seller-booth">Destination booth</label>
               <select id="seller-booth" value={booth?.id ?? ""} required onChange={(event) => {
-                setBooth(event.currentTarget.value); setItem(""); setAmount(""); edit();
+                setBooth(event.currentTarget.value); setItem(""); edit();
               }}>
                 <option value="" disabled>Select a booth</option>
                 {options?.booths.map((choice) => <option key={choice.id} value={choice.id}>{choice.name}</option>)}
@@ -201,29 +194,21 @@ export function SalePanel({ orgId, receipt, clearReceipt, writes }: {
             {booth && (items.length > 0 || food) && (
               <div className={styles.field}>
                 <label htmlFor="seller-item">{food ? "Food or drink item" : "Catalog item (optional)"}</label>
-                <select id="seller-item" required={food} value={item?.id ?? ""} onChange={(event) => { setItem(event.currentTarget.value); setAmount(""); edit(); }}>
+                <select id="seller-item" required={food} value={item?.id ?? ""} onChange={(event) => { setItem(event.currentTarget.value); edit(); }}>
                   <option value="">{food ? "Select a priced item" : "No catalog item"}</option>
-                  {items.map((choice) => <option key={choice.id} value={choice.id}>{choice.name} · {formatAmount(choice.priceCents)}</option>)}
+                  {items.map((choice) => <option key={choice.id} value={choice.id}>{choice.name}{food ? ` - ${formatAmount(choice.priceCents)}` : ""}</option>)}
                 </select>
               </div>
             )}
-            {booth && !food && !item && (
-              <div className={styles.field}>
-                <label htmlFor="seller-cash">Cash amount</label>
-                <input id="seller-cash" inputMode="decimal" maxLength={11} placeholder="0.00"
-                  required value={amount} aria-describedby="seller-cash-hint"
-                  onChange={(event) => { setAmount(event.currentTarget.value); edit(); }} />
-                <small id="seller-cash-hint">Enter the amount received, for example 4.50.</small>
-              </div>
-            )}
-            {item && <p className={`${styles.price} ${styles.fullField}`}>Catalog price: {formatAmount(item.priceCents)}. The server records the current price.</p>}
+            {booth && !food && <p className={`${styles.price} ${styles.fullField}`}>Booth price: {booth.priceCents == null ? "Not configured - ask an administrator" : formatAmount(booth.priceCents)}. The server records the current price.</p>}
+            {food && item && <p className={`${styles.price} ${styles.fullField}`}>Catalog price: {formatAmount(item.priceCents)}. The server records the current price.</p>}
           </div>
         </fieldset>
         {food && items.length === 0 && <Notice feedback={{ title: "No priced food or drink items at this booth", text: "An admin must add an active item before you can sell here.", tone: "warning" }} />}
         {invalid && <Notice feedback={invalid} alert />}
         <WriteFeedback state={writes.state} retry={writes.retry} detach={writes.detach} kind="sale" />
         {writes.state.phase !== "unconfirmed" && (
-          <button className={styles.primary} type="submit" disabled={blocked || !options || !booth || (food && !item)
+          <button className={styles.primary} type="submit" disabled={blocked || !options || !booth || (!food && booth.priceCents == null) || (food && !item)
             || (mode === "exact" && ticket?.status !== "available") || (mode === "next" && !batch)}>
             {mode === "next" ? "Assign next available" : "Confirm exact sale"}
           </button>

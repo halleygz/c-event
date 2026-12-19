@@ -5,7 +5,7 @@ import { adminBatches, adminBooths, adminCatalog, adminResources, inventoryChang
 import { adminStaff, changeStaff } from "./admin-staff";
 import { OperationError } from "./operation-error";
 
-export const adminReads = { booths: adminBooths, catalog: adminCatalog, staff: adminStaff, batches: adminBatches };
+export const adminReads = { booths: adminBooths, catalog: adminCatalog, staff: adminStaff, batches: adminBatches, "prize-ranges": adminBooths };
 export const adminResource = z.enum(adminResources);
 
 export function dispatchAdminChange(headers: Headers, resource: AdminResource, target: string[], body: unknown) {

@@ -15,7 +15,7 @@ export function sellerOptions(headers: Headers): Promise<SellerOptions> {
         AND t.status = 'available' AND t.booth_id IS NULL
       WHERE b.org_id = $1 GROUP BY b.id ORDER BY b.created_at DESC, b.id`, [actor.orgId]);
     const { rows: booths } = await tx.query<SellerOptions["booths"][number]>(`
-      SELECT id, name, type FROM carnival.booths
+      SELECT id, name, type, price_cents AS "priceCents" FROM carnival.booths
       WHERE org_id = $1 AND active AND ($2::uuid IS NULL OR id = $2)
       ORDER BY lower(name), id`, [actor.orgId, actor.boothId]);
     const { rows: catalogItems } = await tx.query<SellerOptions["catalogItems"][number]>(`

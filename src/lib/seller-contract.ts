@@ -2,6 +2,7 @@
 export type SellerBooth = {
   id: string;
   name: string;
+  priceCents: number | null;
   type: "game" | "lucky_wheel" | "food" | "photo" | "other";
 };
 

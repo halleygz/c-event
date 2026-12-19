@@ -6,19 +6,19 @@ import { sqlState, type Transaction } from "./db";
 import { withIdempotentMutation } from "./idempotency";
 import { conflict, OperationError } from "./operation-error";
 
-export const adminResources = ["booths", "catalog", "staff", "batches"] as const;
+export const adminResources = ["booths", "catalog", "staff", "batches", "prize-ranges"] as const;
 export const boothTypes = ["game", "lucky_wheel", "food", "photo", "other"] as const;
 export const catalogCategories = ["drink", "food", "prize", "game_entry"] as const;
 export type AdminResource = (typeof adminResources)[number];
 const admin = permissions.administer;
 const name = z.string().trim().min(1).max(120);
 const optionalPatch = (value: object) => Object.keys(value).length > 0;
-const boothFields = { name, type: z.enum(boothTypes), hasPrizes: z.boolean(), active: z.boolean() };
+const boothFields = { name, type: z.enum(boothTypes), hasPrizes: z.boolean(), active: z.boolean(), priceCents: z.int().min(0).max(2_147_483_647).nullable() };
 const catalogFields = {
   boothId: z.uuid(), name, category: z.enum(catalogCategories),
   priceCents: z.int().min(0).max(2_147_483_647), active: z.boolean(),
 };
-const boothCreate = z.strictObject({ ...boothFields, hasPrizes: z.boolean().default(false), active: z.boolean().default(true) });
+const boothCreate = z.strictObject({ ...boothFields, hasPrizes: z.boolean().default(false), active: z.boolean().default(true), priceCents: boothFields.priceCents.default(null) });
 const boothPatch = z.strictObject(boothFields).partial().refine(optionalPatch);
 const catalogCreate = z.strictObject({ ...catalogFields, active: z.boolean().default(true) });
 const catalogPatch = z.strictObject(catalogFields).partial().refine(optionalPatch);
@@ -34,13 +34,15 @@ export type Batch = {
 
 export async function listBooths(tx: Transaction, orgId: string) {
   return (await tx.query<Booth>(`
-    SELECT id, name, type, has_prizes AS "hasPrizes", active FROM carnival.booths
+    SELECT id, name, type, has_prizes AS "hasPrizes", active, price_cents AS "priceCents" FROM carnival.booths
     WHERE org_id = $1 ORDER BY lower(name), id`, [orgId])).rows;
 }
 
 export function adminBooths(headers: Headers) {
   return withAuthorizedTransaction(headers, admin, async (tx, actor) => ({
     orgId: actor.orgId, rows: await listBooths(tx, actor.orgId),
+    ranges: (await tx.query<PrizeRange>(`SELECT id, booth_id AS "boothId", min_points AS "minPoints", max_points AS "maxPoints", reward_catalog_item_id AS "rewardCatalogItemId", reward_bonus_booth_id AS "rewardBonusBoothId" FROM carnival.booth_prize_ranges WHERE org_id = $1 ORDER BY min_points`, [actor.orgId])).rows,
+    rewards: (await tx.query<{id: string; name: string; boothName: string}>(`SELECT i.id, i.name, b.name AS "boothName" FROM carnival.catalog_items i JOIN carnival.booths b ON b.org_id = i.org_id AND b.id = i.booth_id WHERE i.org_id = $1 AND i.active AND b.active AND i.category IN ('food', 'drink', 'prize') ORDER BY i.name`, [actor.orgId])).rows,
   }));
 }
 
@@ -122,12 +124,12 @@ async function changeBooth(headers: Headers, id: string | null, body: unknown) {
       try {
         const result = id
           ? await tx.query<Booth>(`UPDATE carnival.booths SET name = coalesce($3, name), type = coalesce($4, type),
-              has_prizes = coalesce($5, has_prizes), active = coalesce($6, active)
-              WHERE org_id = $1 AND id = $2 RETURNING id, name, type, has_prizes AS "hasPrizes", active`,
-            [actor.orgId, id, input.name, input.type, input.hasPrizes, input.active])
-          : await tx.query<Booth>(`INSERT INTO carnival.booths (org_id, name, type, has_prizes, active)
-              VALUES ($1, $2, $3, $4, $5) RETURNING id, name, type, has_prizes AS "hasPrizes", active`,
-            [actor.orgId, input.name, input.type, input.hasPrizes, input.active]);
+              has_prizes = coalesce($5, has_prizes), active = coalesce($6, active), price_cents = CASE WHEN $8 THEN $7 ELSE price_cents END
+              WHERE org_id = $1 AND id = $2 RETURNING id, name, type, has_prizes AS "hasPrizes", active, price_cents AS "priceCents"`,
+            [actor.orgId, id, input.name, input.type, input.hasPrizes, input.active, input.priceCents ?? null, "priceCents" in input])
+          : await tx.query<Booth>(`INSERT INTO carnival.booths (org_id, name, type, has_prizes, active, price_cents)
+              VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, name, type, has_prizes AS "hasPrizes", active, price_cents AS "priceCents"`,
+            [actor.orgId, input.name, input.type, input.hasPrizes, input.active, input.priceCents ?? null]);
         return result.rows[0];
       } catch (error) {
         if (sqlState(error) === "23505") throw conflict("BOOTH_NAME_IN_USE", "This event already has a booth with that name.");
@@ -179,6 +181,41 @@ async function changeCatalog(headers: Headers, id: string | null, body: unknown)
     });
 }
 
-export const inventoryChanges = { booths: changeBooth, catalog: changeCatalog,
+type PrizeRange = { id: string; boothId: string; minPoints: number; maxPoints: number; rewardCatalogItemId: string | null; rewardBonusBoothId: string | null };
+const rangeInput = z.strictObject({ boothId: z.uuid(), minPoints: z.int().min(0).max(2147483647), maxPoints: z.int().min(0).max(2147483647), rewardCatalogItemId: z.string().min(1) }).refine((r) => r.minPoints <= r.maxPoints, { message: "Maximum points must be at least the minimum." });
+async function changePrizeRange(headers: Headers, id: string | null, body: unknown) {
+  if (id && typeof body === "object" && body !== null && "remove" in body) {
+    const input = z.strictObject({ boothId: z.uuid(), remove: z.literal("yes") }).parse(body);
+    return withIdempotentMutation(headers, admin, "prize-range.remove", { id, ...input }, async (tx, actor) => {
+      await scopedBooth(tx, actor, input.boothId);
+    }, async (tx, actor) => {
+      const removed = await tx.query("DELETE FROM carnival.booth_prize_ranges WHERE org_id = $1 AND id = $2 AND booth_id = $3 RETURNING id", [actor.orgId, id, input.boothId]);
+      if (!removed.rowCount) throw new OperationError(404, "RANGE_NOT_FOUND", "Prize range not found.");
+      return { id };
+    });
+  }
+  const input = rangeInput.parse(body);
+  return withIdempotentMutation(headers, admin, id ? "prize-range.edit" : "prize-range.create", { id, ...input }, async (tx, actor) => {
+    await scopedBooth(tx, actor, input.boothId);
+    if (id) {
+      const found = await tx.query("SELECT 1 FROM carnival.booth_prize_ranges WHERE org_id = $1 AND id = $2 AND booth_id = $3 FOR UPDATE", [actor.orgId, id, input.boothId]);
+      if (!found.rowCount) throw new OperationError(404, "RANGE_NOT_FOUND", "Prize range not found.");
+    }
+  }, async (tx, actor) => {
+    const bonusId = input.rewardCatalogItemId.startsWith("bonus:") ? z.uuid().parse(input.rewardCatalogItemId.slice(6)) : null;
+    const itemId = bonusId ? null : z.uuid().parse(input.rewardCatalogItemId);
+    const reward = bonusId ? await tx.query("SELECT 1 FROM carnival.booths WHERE org_id = $1 AND id = $2 AND active AND type <> 'food' FOR SHARE", [actor.orgId, bonusId]) : await tx.query(`SELECT 1 FROM carnival.catalog_items i JOIN carnival.booths b ON b.org_id = i.org_id AND b.id = i.booth_id WHERE i.org_id = $1 AND i.id = $2 AND i.active AND b.active AND i.category IN ('food', 'drink', 'prize') FOR SHARE OF i, b`, [actor.orgId, itemId]);
+    if (!reward.rowCount) throw conflict("INVALID_REWARD", "Choose an active food, drink, or prize item.");
+    try {
+      const result = id ? await tx.query(`UPDATE carnival.booth_prize_ranges SET min_points = $4, max_points = $5, reward_catalog_item_id = $6, reward_bonus_booth_id = $7 WHERE org_id = $1 AND id = $2 AND booth_id = $3 RETURNING id`, [actor.orgId, id, input.boothId, input.minPoints, input.maxPoints, itemId, bonusId]) : await tx.query(`INSERT INTO carnival.booth_prize_ranges (org_id, booth_id, min_points, max_points, reward_catalog_item_id, reward_bonus_booth_id) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`, [actor.orgId, input.boothId, input.minPoints, input.maxPoints, itemId, bonusId]);
+      return result.rows[0];
+    } catch (error) {
+      if (sqlState(error) === "23P01") throw conflict("RANGE_OVERLAP", "Point ranges for a booth cannot overlap.");
+      throw error;
+    }
+  });
+}
+
+export const inventoryChanges = { booths: changeBooth, catalog: changeCatalog, "prize-ranges": changePrizeRange,
   batches: (headers: Headers, id: string | null, body: unknown) =>
     id ? batchEdit(headers, id, body) : seedTicketBatch(headers, body) };

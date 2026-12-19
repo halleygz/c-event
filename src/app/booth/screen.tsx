@@ -11,7 +11,7 @@ const object = (value: unknown): value is Record<string, unknown> => !!value && 
 
 function verifyReceipt(value: unknown, intent: { body: object; path: string }): value is Receipt {
   if (!object(value) || !object(intent.body)) return false;
-  return (intent.path !== "booth/claims" || (typeof value.claimId === "string" && value.claimStatus === "pending"))
+  return (intent.path !== "booth/claims" || (value.claimId === null || (typeof value.claimId === "string" && value.claimStatus === "pending")))
     && typeof value.ticketId === "string" && value.code === intent.body.code && value.boothId === intent.body.boothId
     && (value.status === "in_use" || value.status === "redeemed") && typeof value.actorName === "string"
     && typeof value.at === "string";
@@ -30,7 +30,7 @@ export function BoothScreen({ orgId }: { orgId: string }) {
   const [by, setBy] = useState<StationSearchBy>("code");
   const [query, setQuery] = useState("");
   const [target, setTarget] = useState<BoothTicket | null>(null);
-  const [reward, setReward] = useState("");
+  const [points, setPoints] = useState("");
   const [receiptVisible, setReceiptVisible] = useState(true);
   const resultFocus = useRef<HTMLDivElement>(null);
   const lookup = useStationLookup<BoothTickets>(orgId);
@@ -50,7 +50,7 @@ export function BoothScreen({ orgId }: { orgId: string }) {
   const locked = write.blocked;
   const stale = write.state.phase === "rejected";
 
-  function clear() { lookup.clear(); setTarget(null); setReward(""); write.clear(); setReceiptVisible(false); }
+  function clear() { lookup.clear(); setTarget(null); setPoints(""); write.clear(); setReceiptVisible(false); }
   function find() {
     if (!selected || locked) return;
     clear();
@@ -109,40 +109,29 @@ export function BoothScreen({ orgId }: { orgId: string }) {
             {duplicate ? <p><strong>Ambiguous printed serial. Ask an administrator; do not guess.</strong></p>
               : ticket.status === "sold" ? <button type="button" className={styles.primary} disabled={locked || stale} onClick={() => doWrite("booth/check-ins", { boothId: selected, code: ticket.code })}>Check in {ticket.code}</button>
               : ticket.status === "in_use" && booth?.hasPrizes ? <div className={styles.row}>
-                <button type="button" className={styles.secondary} disabled={locked || stale} onClick={() => { write.clear(); setTarget(ticket); }}>Issue claim for {ticket.code}</button>
-                <button type="button" className={styles.secondary} disabled={locked || stale} onClick={() => doWrite("booth/complete", { boothId: selected, code: ticket.code })}>Complete without prize</button>
+                <button type="button" className={styles.secondary} disabled={locked || stale} onClick={() => { write.clear(); setTarget(ticket); }}>Record points for {ticket.code}</button>
               </div> : null}
           </article></li>;
         })}</ul>
       </>}
     </section>
     {currentTarget && options && <section className={`${styles.panel} ${styles.stack}`} aria-labelledby="booth-reward">
-      <div><h2 id="booth-reward">Issue prize claim</h2><p>Winning ticket <strong>{currentTarget.code}</strong>. Choose the actual reward.</p></div>
-      <div className={styles.field}><label htmlFor="booth-reward-choice">Reward</label>
-        <select id="booth-reward-choice" value={reward} disabled={locked} onChange={(event) => setReward(event.currentTarget.value)}>
-          <option value="">Select a reward</option>
-          <optgroup label="Physical prizes and food vouchers">
-            {options.catalogItems.map((item) => <option key={item.id} value={`item:${item.id}`}>{item.name} · {item.boothName} ({item.category})</option>)}
-          </optgroup>
-          <optgroup label="Bonus ticket destinations">
-            {options.bonusBooths.map((item) => <option key={item.id} value={`bonus:${item.id}`}>{item.name}</option>)}
-          </optgroup>
-        </select>
-        <small>Food is collected from the kitchen only after prize desk authorization and confirmed kitchen delivery.</small>
+      <div><h2 id="booth-reward">Record points</h2><p>Ticket <strong>{currentTarget.code}</strong>. Enter the points collected by the player.</p></div>
+      <div className={styles.field}><label htmlFor="booth-points">Points</label>
+        <input id="booth-points" type="number" inputMode="numeric" min="0" step="1" value={points} disabled={locked} onChange={(event) => setPoints(event.currentTarget.value)} />
       </div>
-      <button className={styles.primary} disabled={locked || stale || !reward} onClick={() => {
-        const [kind, id] = reward.split(":");
-        if (kind !== "item" && kind !== "bonus") return;
-        doWrite("booth/claims", { boothId: selected, code: currentTarget.code, reward: kind === "item" ? { kind: "catalog", catalogItemId: id } : { kind: "bonus", boothId: id } });
-      }}>Confirm prize claim</button>
+      <button className={styles.primary} disabled={locked || stale || points === "" || !Number.isSafeInteger(Number(points)) || Number(points) < 0} onClick={() => {
+        doWrite("booth/claims", { boothId: selected, code: currentTarget.code, points: Number(points) });
+      }}>Record points</button>
     </section>}
     <WriteNotice write={write} />
     {write.state.phase === "confirmed" && receiptVisible && <div className={`${styles.card} ${write.state.result.fresh ? styles.success : styles.warning}`} ref={resultFocus} tabIndex={-1} role="status">
       <h2>{write.state.result.fresh ? "Action confirmed" : write.state.result.replayed ? "Action already recorded" : "Delayed action recorded"}</h2>
       <p className={styles.code}>{write.state.result.data.code}</p>
       <p>{!write.state.result.fresh ? "This receipt is not permission to accept a ticket or perform a handoff. Verify the current record."
-        : "claimId" in write.state.result.data ? "Prize claim recorded. Send the guest to the prize desk; do not hand out the reward here."
-          : write.state.path === "booth/check-ins" ? "Check-in confirmed. Accept only this ticket."
+        : "claimId" in write.state.result.data && write.state.result.data.claimId ? "Prize claim recorded. Send the guest to the prize desk; do not hand out the reward here."
+          : write.state.path === "booth/claims" ? "Points recorded. No prize matched this score."
+            : write.state.path === "booth/check-ins" ? "Check-in confirmed. Accept only this ticket."
             : "Ticket use completed. Do not accept another ticket based on this receipt."}</p>
       <p>Recorded by {actionDetails(write.state.result.data)}</p>
       <button className={styles.secondary} onClick={() => { clear(); setQuery(""); }}>Find another ticket</button>

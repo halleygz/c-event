@@ -4,7 +4,7 @@ import { Pool, type PoolClient } from "pg";
 import { readCatalog } from "./catalog";
 import { classifyAuth, MigrationPlanError } from "./auth-schema-contract";
 
-const files = ["001_auth_core.sql", "002_auth_organization.sql", "003_operations.sql"] as const;
+const files = ["001_auth_core.sql", "002_auth_organization.sql", "003_operations.sql", "004_booth_pricing_scores.sql"] as const;
 
 async function loadMigration(file: typeof files[number]) {
   const sql = await readFile(new URL(`../migrations/${file}`, import.meta.url), "utf8");
@@ -55,7 +55,7 @@ export async function runMigrations(dbUrl: string, mode: "plan" | "apply" | "cor
       if (ledgerTable) {
         if (profile !== "organization") throw new MigrationPlanError("Migration ledger exists but the complete organization schema does not. Investigate drift on a clone.");
         const { rows } = await db.query<{ version: string; checksum: string }>("SELECT version, checksum FROM carnival.schema_migrations ORDER BY version");
-        if (rows.length !== files.length || migrations.some((m, index) => rows[index].version !== m.file || rows[index].checksum !== m.checksum)) {
+        if (rows.length > files.length || rows.some((row, index) => row.version !== migrations[index].file || row.checksum !== migrations[index].checksum)) {
           throw new MigrationPlanError("Migration ledger versions/checksums do not match the checked-in migrations. Restore the applied files or design a reviewed forward migration.");
         }
         for (const name of ["staff_profiles", "booths", "catalog_items", "ticket_batches", "tickets", "prize_claims", "kitchen_orders", "ticket_events", "mutation_receipts"]) {
@@ -67,12 +67,22 @@ export async function runMigrations(dbUrl: string, mode: "plan" | "apply" | "cor
           && k.validated && !k.deferrable && k.columns.join(",") === "organizationId,userId")) {
           throw new MigrationPlanError("Applied operations schema is missing the unique Better Auth membership key.");
         }
-        await db.query("ROLLBACK");
-        return "Schema is up to date; nothing changed.";
+        const pending = migrations.slice(rows.length);
+        if (mode === "plan") {
+          await db.query("ROLLBACK");
+          return pending.length ? pending.map((m) => `apply ${m.file}`).join("\n") + "\nRead-only plan, no changes made." : "Schema is up to date; nothing changed.";
+        }
+        for (const migration of pending) {
+          await queryMigration(db, migration);
+          await db.query("INSERT INTO carnival.schema_migrations (version, checksum, adopted) VALUES ($1, $2, false)", [migration.file, migration.checksum]);
+        }
+        await db.query("COMMIT");
+        return pending.length ? `Applied ${pending.map((m) => m.file).join(", ")}.` : "Schema is up to date; nothing changed.";
       }
       const plan = [
         profile === "fresh" ? "apply" : "adopt",
         profile === "organization" ? "adopt" : "apply",
+        "apply",
         "apply",
       ];
       const summary = migrations.map((m, index) => `${plan[index]} ${m.file}`).join("\n");

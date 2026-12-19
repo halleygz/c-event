@@ -17,12 +17,13 @@ import {
 import type { ClaimStatus } from "@/lib/station-contract";
 
 const inputTicket = z.strictObject({ boothId: sellerId, code: printedCode });
-const inputClaim = inputTicket.extend({
-  reward: z.discriminatedUnion("kind", [
+const inputClaim = z.union([
+  inputTicket.extend({ points: z.int().min(0).max(2147483647) }),
+  inputTicket.extend({ reward: z.discriminatedUnion("kind", [
     z.strictObject({ kind: z.literal("catalog"), catalogItemId: sellerId }),
     z.strictObject({ kind: z.literal("bonus"), boothId: sellerId }),
-  ]),
-});
+  ]) }),
+]);
 
 async function scopedBooth(tx: Transaction, actor: Actor, boothId: string) {
   const booth = await stationBooth(tx, actor.orgId, boothId);
@@ -97,6 +98,7 @@ function boothAction(headers: Headers, body: unknown, complete: boolean): Promis
       id = ref.ticketId;
     }, async (tx, actor): Promise<BoothTicketReceipt> => {
       playable(selected);
+      if (complete && selected.hasPrizes) throw conflict("SCORE_REQUIRED", "Enter the player's score to complete play.");
       if (!complete && !selected.active) throw new OperationError(403, "INACTIVE_BOOTH", "This booth is inactive.");
       const lineage = await lockTicketLineage(tx, actor.orgId, id);
       const ticket = await loadStationTicket(tx, actor.orgId, id, boothId, code);
@@ -134,9 +136,9 @@ async function claimItem(tx: Transaction, orgId: string, itemId: string) {
   return item;
 }
 
-export function boothIssueClaim(headers: Headers, body: unknown): Promise<MutationResult<BoothClaimReceipt>> {
+export function boothIssueClaim(headers: Headers, body: unknown): Promise<MutationResult<BoothClaimReceipt | (BoothTicketReceipt & { claimId: null; points: number })>> {
   const input = inputClaim.parse(body);
-  const { boothId, code, reward } = input;
+  const { boothId, code } = input;
   let selected: BoothStation & { active: boolean };
   let id: string;
   return withIdempotentMutation(headers, permissions.booth, "booth.claim", input, async (tx, actor) => {
@@ -144,7 +146,8 @@ export function boothIssueClaim(headers: Headers, body: unknown): Promise<Mutati
     const ref = await ticketRef(tx, actor.orgId, code);
     requireTicketBooth(ref, boothId);
     id = ref.ticketId;
-  }, async (tx, actor): Promise<BoothClaimReceipt> => {
+  }, async (tx, actor): Promise<BoothClaimReceipt | (BoothTicketReceipt & { claimId: null; points: number })> => {
+    if (!("points" in input)) throw conflict("SCORE_REQUIRED", "Enter the player's score to record a prize.");
     playable(selected);
     const lineage = await lockTicketLineage(tx, actor.orgId, id);
     const ticket = await loadStationTicket(tx, actor.orgId, id, boothId, code);
@@ -157,10 +160,27 @@ export function boothIssueClaim(headers: Headers, body: unknown): Promise<Mutati
     if (ticket.status !== "in_use" || ticket.boothId !== boothId || !ticket.buyerName) {
       throw stationTicketConflict(ticket, "TICKET_NOT_IN_USE", "Check in the ticket to start prize-enabled play.");
     }
-    const item = reward.kind === "catalog" ? await claimItem(tx, actor.orgId, reward.catalogItemId) : null;
-    const bonusBooth = reward.kind === "bonus" ? await stationBooth(tx, actor.orgId, reward.boothId) : null;
-    if (bonusBooth && (!bonusBooth.active || bonusBooth.type === "food")) {
-      throw conflict("REWARD_NOT_AVAILABLE", "Choose an active non-food booth for a bonus ticket.");
+    let item: Awaited<ReturnType<typeof claimItem>> | null = null;
+    let bonusBooth: Awaited<ReturnType<typeof stationBooth>> | null = null;
+    {
+      const { points } = input;
+      const { rows: [range] } = await tx.query<{ rewardCatalogItemId: string | null; rewardBonusBoothId: string | null }>(`
+        SELECT reward_catalog_item_id AS "rewardCatalogItemId", reward_bonus_booth_id AS "rewardBonusBoothId" FROM carnival.booth_prize_ranges
+        WHERE org_id = $1 AND booth_id = $2 AND min_points <= $3 AND max_points >= $3 FOR SHARE`,
+      [actor.orgId, boothId, points]);
+      if (!range) {
+        await stationEvent(tx, actor, id, boothId, "note", { kind: "game_score", points, rewardCatalogItemId: null, rewardName: null });
+        const action = await redeemStationTicket(tx, actor, id, boothId, "in_use", "no_prize", { points });
+        return { ...action, ticketId: id, code, boothId, status: "redeemed" as const, claimId: null, points };
+      }
+      if (range.rewardCatalogItemId) item = await claimItem(tx, actor.orgId, range.rewardCatalogItemId);
+      else if (range.rewardBonusBoothId) {
+        bonusBooth = await stationBooth(tx, actor.orgId, range.rewardBonusBoothId);
+        if (!bonusBooth.active || bonusBooth.type === "food") throw conflict("REWARD_NOT_AVAILABLE", "The bonus booth is unavailable.");
+      }
+      await stationEvent(tx, actor, id, boothId, "note", { kind: "game_score", points,
+        rewardCatalogItemId: item?.id ?? null, rewardBonusBoothId: bonusBooth?.id ?? null,
+        rewardName: item?.name ?? bonusBooth?.name ?? null });
     }
     const rewardKind = bonusBooth ? "bonus" : item?.category === "prize" ? "physical" : "food";
     const { rows: [claim] } = await tx.query<{ claimId: string; at: Date }>(`

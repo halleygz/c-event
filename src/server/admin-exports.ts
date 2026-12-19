@@ -18,15 +18,15 @@ export function csvCell(cell: Cell) {
 export function reconciliationCsv(report: Report) {
   const columns = ["record_type", "code", "buyer", "booth", "status", "provenance", "parent_code",
     "gross_cash_cents", "refunds_cents", "net_cash_cents", "issued_at", "redeemed_at", "voided_at", "void_reason",
-    "cash_tickets_sold", "prize_tickets_issued", "voided_count", "redeemed_count", "policy", "search", "sort", "org_id", "catalog_item"];
+    "cash_tickets_sold", "prize_tickets_issued", "voided_count", "redeemed_count", "policy", "search", "sort", "org_id", "catalog_item", "score", "prize", "prize_status"];
   const t = report.totals;
   const rows: Cell[][] = [columns, ["summary", null, null, null, null, null, null,
     t.grossCashCents, t.refundsCents, t.netCashCents, null, null, null, null,
-    t.cashTicketsSold, t.prizeTicketsIssued, t.voided, t.redeemed, report.policy, report.filter.q, report.filter.sort, report.orgId, null]];
+    t.cashTicketsSold, t.prizeTicketsIssued, t.voided, t.redeemed, report.policy, report.filter.q, report.filter.sort, report.orgId, null, null, null, null]];
   for (const ticket of report.tickets) {
     rows.push(["ticket", ticket.code, ticket.buyer, ticket.booth, ticket.status, ticket.provenance, ticket.parentCode,
       ticket.grossCashCents, ticket.refundsCents, ticket.netCashCents, ticket.issuedAt, ticket.redeemedAt,
-      ticket.voidedAt, ticket.voidReason, null, null, null, null, null, null, null, report.orgId, ticket.catalogItem]);
+      ticket.voidedAt, ticket.voidReason, null, null, null, null, null, null, null, report.orgId, ticket.catalogItem, ticket.score, ticket.prize, ticket.prizeStatus]);
   }
   return rows.map((row) => row.map(csvCell).join(",")).join("\r\n") + "\r\n";
 }
@@ -62,6 +62,8 @@ export async function reconciliationPdf(report: Report) {
       .text(`${ticket.code} | ${ticket.status} | ${ticket.provenance}`);
     doc.font("Helvetica").fontSize(9)
       .text(`Buyer: ${pdfText(ticket.buyer ?? "-")} | Booth: ${pdfText(ticket.booth ?? "-")} | Parent: ${ticket.parentCode ?? "-"}`);
+    if (ticket.score !== null) doc.text(`Score: ${ticket.score}`);
+    if (ticket.prize) doc.text(`Prize: ${pdfText(ticket.prize)} | ${pdfText(ticket.prizeStatus ?? "-")}`);
     if (ticket.catalogItem) doc.text(`Catalog item: ${pdfText(ticket.catalogItem)}`);
     if (ticket.grossCashCents !== null) {
       doc.text(`Gross: ${formatCents(ticket.grossCashCents)} | Refund: ${formatCents(ticket.refundsCents!)} | Net: ${formatCents(ticket.netCashCents!)}`);

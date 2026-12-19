@@ -52,12 +52,13 @@ export default async function ReconciliationPage({ searchParams }: { searchParam
           <table>
             <caption className="sr-only">Matching tickets and recorded cash amounts</caption>
             <thead><tr><th scope="col">Ticket</th><th scope="col">Buyer / booth / item</th><th scope="col">Status / provenance</th>
-              <th scope="col">Gross</th><th scope="col">Refund</th><th scope="col">Net</th><th scope="col">Lifecycle</th></tr></thead>
+              <th scope="col">Score / prize</th><th scope="col">Gross</th><th scope="col">Refund</th><th scope="col">Net</th><th scope="col">Lifecycle</th></tr></thead>
             <tbody>{report.tickets.map((ticket) => <tr key={ticket.code}>
               <th scope="row">{ticket.code}</th><td>{ticket.buyer ?? "—"}<small>{ticket.booth ?? "—"}</small>
                 {ticket.catalogItem && <small>{ticket.catalogItem}</small>}</td>
               <td><span className={`badge status-${ticket.status}`}>{readable(ticket.status)}</span><small>
                 {readable(ticket.provenance)}{ticket.parentCode && ` · Parent ${ticket.parentCode}`}</small></td>
+              <td>{ticket.score !== null ? ticket.score : "—"}{ticket.prize && <small>{ticket.prize} · {readable(ticket.prizeStatus ?? "")}</small>}</td>
               <td className="number">{amount(ticket.grossCashCents)}</td><td className="number">{amount(ticket.refundsCents)}</td>
               <td className="number">{amount(ticket.netCashCents)}</td>
               <td>{ticket.issuedAt || ticket.voidedAt ? <details><summary>Ticket details</summary>

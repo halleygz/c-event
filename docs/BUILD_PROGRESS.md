@@ -20,3 +20,7 @@ Phase gates are checked in order. Database fixtures and destructive checks are f
   - [Online smoke preflight](../tests/verification/SMOKE.md): 4 checks passed through actual exported route handlers and PostgreSQL. Admin batch 1–100, cash/food, distinct-backend redemption race, linked bonus, delivery and reasoned refund; audit/JSON/CSV/PDF agreed on 4 cash, 1 bonus, 2,925¢ gross, 200¢ refunded, and 2,725¢ net. This did not test production Next or offline Chrome.
 
 **Neon:** Supervisor reran the read-only plan: adopt `001_auth_core.sql` and `002_auth_organization.sql` (both already present), apply `003_operations.sql` if approved. No Neon DDL has run and no Neon fixture data has been written. Do not apply without explicit target approval; do not use for smoke tests unless confirmed disposable.
+
+## Booth pricing and scored prizes (in progress)
+
+Additive migration 004 and application changes are prepared but not applied to Neon. Existing booth prices require configuration. Scored prizes support catalog and bonus rewards; pre-upgrade queued prize actions without scores require reconciliation. Typecheck and existing unit tests passed; isolated PostgreSQL and browser verification remain required. Do not deploy or apply the migration until those checks pass and the target is confirmed.

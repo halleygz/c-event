@@ -176,7 +176,7 @@ export async function claimConflict(tx: Transaction, orgId: string, ticketCode: 
     { code: ticketCode, claimId: claim.claimId, status: claim.status, ...stamp(action?.name, action?.at) });
 }
 
-type StationEvent = "checked_in" | "redeemed" | "prize_issued" | "prize_redeemed" | "prize_cancelled"
+type StationEvent = "note" | "checked_in" | "redeemed" | "prize_issued" | "prize_redeemed" | "prize_cancelled"
   | "sold" | "booth_assigned" | "kitchen_ordered" | "kitchen_status_changed" | "voided";
 
 export async function stationEvent(

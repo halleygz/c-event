@@ -40,8 +40,8 @@ function wrongBooth(boothId: string, boothName: string) {
  * destination to remain active. Lock the booth so its sale properties hold.
  */
 export async function sellerSaleBooth(tx: Transaction, actor: Actor, boothId: string) {
-  const { rows: [booth] } = await tx.query<SellerBooth & { active: boolean }>(`
-    SELECT id, name, type, active FROM carnival.booths WHERE org_id = $1 AND id = $2 FOR SHARE`,
+  const { rows: [booth] } = await tx.query<SellerBooth & { active: boolean; priceCents: number | null }>(`
+    SELECT id, name, type, active, price_cents AS "priceCents" FROM carnival.booths WHERE org_id = $1 AND id = $2 FOR SHARE`,
   [actor.orgId, boothId]);
   if (!booth) throw new OperationError(404, "BOOTH_NOT_FOUND", "Booth not found.");
   if (actor.boothId && actor.boothId !== booth.id) throw wrongBooth(booth.id, booth.name);

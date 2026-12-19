@@ -32,6 +32,7 @@ export type TicketReportRow = {
   code: string; serial: number; buyer: string | null; booth: string | null; catalogItem: string | null; status: string;
   provenance: "cash" | "prize" | "unsold"; parentCode: string | null;
   grossCashCents: number | null; refundsCents: number | null; netCashCents: number | null;
+  score: number | null; prize: string | null; prizeStatus: string | null;
   issuedAt: string | null; redeemedAt: string | null; voidedAt: string | null; voidReason: string | null;
 };
 
@@ -62,6 +63,9 @@ export function readReconciliation(headers: Headers, input: unknown, exportAll =
       ), page AS (
         SELECT t.id, t.prefix COLLATE "C" AS prefix, t.serial_number AS serial, t.display_code AS code, t.buyer_name AS buyer,
           b.name AS booth, i.name AS "catalogItem", t.status, p.display_code AS "parentCode",
+          (SELECT (e.metadata->>'points')::integer FROM carnival.ticket_events e WHERE e.org_id = t.org_id AND e.ticket_id = t.id AND e.event_type = 'note' AND e.metadata->>'kind' = 'game_score' ORDER BY e.id DESC LIMIT 1) AS score,
+          coalesce((SELECT e.metadata->>'rewardName' FROM carnival.ticket_events e WHERE e.org_id = t.org_id AND e.ticket_id = t.id AND ((e.event_type = 'note' AND e.metadata->>'kind' = 'game_score') OR e.event_type = 'prize_issued') AND e.metadata->>'rewardName' IS NOT NULL ORDER BY e.id DESC LIMIT 1), (SELECT coalesce(ri.name, rb.name) FROM carnival.prize_claims pc LEFT JOIN carnival.catalog_items ri ON ri.org_id = pc.org_id AND ri.id = pc.reward_catalog_item_id LEFT JOIN carnival.booths rb ON rb.org_id = pc.org_id AND rb.id = pc.reward_bonus_booth_id WHERE pc.org_id = t.org_id AND pc.winning_ticket_id = t.id ORDER BY pc.issued_at DESC LIMIT 1)) AS prize,
+          (SELECT pc.status FROM carnival.prize_claims pc WHERE pc.org_id = t.org_id AND pc.winning_ticket_id = t.id ORDER BY pc.issued_at DESC LIMIT 1) AS "prizeStatus",
           CASE WHEN t.cash THEN 'cash' WHEN t.is_prize_ticket THEN 'prize' ELSE 'unsold' END AS provenance,
           CASE WHEN t.cash THEN t.cash_amount_cents END AS "grossCashCents",
           CASE WHEN t.cash THEN t.refund_amount_cents END AS "refundsCents",
