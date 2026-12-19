@@ -182,7 +182,7 @@ async function changeCatalog(headers: Headers, id: string | null, body: unknown)
 }
 
 type PrizeRange = { id: string; boothId: string; minPoints: number; maxPoints: number; rewardCatalogItemId: string | null; rewardBonusBoothId: string | null };
-const rangeInput = z.strictObject({ boothId: z.uuid(), minPoints: z.int().min(0).max(2147483647), maxPoints: z.int().min(0).max(2147483647), rewardCatalogItemId: z.string().min(1) }).refine((r) => r.minPoints <= r.maxPoints, { message: "Maximum points must be at least the minimum." });
+const rangeInput = z.strictObject({ boothId: z.uuid(), minPoints: z.int().min(0).max(2147483647), maxPoints: z.int().min(0).max(2147483647), prizeName: name }).refine((r) => r.minPoints <= r.maxPoints, { message: "Maximum points must be at least the minimum." });
 async function changePrizeRange(headers: Headers, id: string | null, body: unknown) {
   if (id && typeof body === "object" && body !== null && "remove" in body) {
     const input = z.strictObject({ boothId: z.uuid(), remove: z.literal("yes") }).parse(body);
@@ -202,10 +202,27 @@ async function changePrizeRange(headers: Headers, id: string | null, body: unkno
       if (!found.rowCount) throw new OperationError(404, "RANGE_NOT_FOUND", "Prize range not found.");
     }
   }, async (tx, actor) => {
-    const bonusId = input.rewardCatalogItemId.startsWith("bonus:") ? z.uuid().parse(input.rewardCatalogItemId.slice(6)) : null;
-    const itemId = bonusId ? null : z.uuid().parse(input.rewardCatalogItemId);
-    const reward = bonusId ? await tx.query("SELECT 1 FROM carnival.booths WHERE org_id = $1 AND id = $2 AND active AND type <> 'food' FOR SHARE", [actor.orgId, bonusId]) : await tx.query(`SELECT 1 FROM carnival.catalog_items i JOIN carnival.booths b ON b.org_id = i.org_id AND b.id = i.booth_id WHERE i.org_id = $1 AND i.id = $2 AND i.active AND b.active AND i.category IN ('food', 'drink', 'prize') FOR SHARE OF i, b`, [actor.orgId, itemId]);
-    if (!reward.rowCount) throw conflict("INVALID_REWARD", "Choose an active food, drink, or prize item.");
+    let itemId: string | null = null;
+    let bonusId: string | null = null;
+    if (id) {
+      const { rows: [existing] } = await tx.query<{ itemId: string | null; bonusId: string | null; displayName: string | null }>(`
+        SELECT r.reward_catalog_item_id AS "itemId", r.reward_bonus_booth_id AS "bonusId",
+          CASE WHEN r.reward_bonus_booth_id IS NOT NULL THEN 'Bonus ticket: ' || b.name ELSE i.name END AS "displayName"
+        FROM carnival.booth_prize_ranges r
+        LEFT JOIN carnival.catalog_items i ON i.org_id = r.org_id AND i.id = r.reward_catalog_item_id
+        LEFT JOIN carnival.booths b ON b.org_id = r.org_id AND b.id = r.reward_bonus_booth_id
+        WHERE r.org_id = $1 AND r.id = $2`, [actor.orgId, id]);
+      if (existing?.displayName === input.prizeName) {
+        itemId = existing.itemId;
+        bonusId = existing.bonusId;
+      }
+    }
+    if (!itemId && !bonusId) {
+      const { rows: [item] } = await tx.query<{ id: string }>(`
+        INSERT INTO carnival.catalog_items (org_id, booth_id, name, category, price_cents, active)
+        VALUES ($1, $2, $3, 'prize', 0, true) RETURNING id`, [actor.orgId, input.boothId, input.prizeName]);
+      itemId = item.id;
+    }
     try {
       const result = id ? await tx.query(`UPDATE carnival.booth_prize_ranges SET min_points = $4, max_points = $5, reward_catalog_item_id = $6, reward_bonus_booth_id = $7 WHERE org_id = $1 AND id = $2 AND booth_id = $3 RETURNING id`, [actor.orgId, id, input.boothId, input.minPoints, input.maxPoints, itemId, bonusId]) : await tx.query(`INSERT INTO carnival.booth_prize_ranges (org_id, booth_id, min_points, max_points, reward_catalog_item_id, reward_bonus_booth_id) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`, [actor.orgId, input.boothId, input.minPoints, input.maxPoints, itemId, bonusId]);
       return result.rows[0];
