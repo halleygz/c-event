@@ -7,8 +7,10 @@ import { classifyAuth, MigrationPlanError } from "./auth-schema-contract";
 const files = ["001_auth_core.sql", "002_auth_organization.sql", "003_operations.sql", "004_booth_pricing_scores.sql", "005_food_order_lines.sql"] as const;
 
 async function loadMigration(file: typeof files[number]) {
-  const sql = await readFile(new URL(`../migrations/${file}`, import.meta.url), "utf8");
-  return { file, sql, checksum: createHash("sha256").update(sql).digest("hex") };
+  const sql = (await readFile(new URL(`../migrations/${file}`, import.meta.url), "utf8")).replace(/\r\n/g, "\n");
+  const checksum = createHash("sha256").update(sql).digest("hex");
+  const windowsChecksum = createHash("sha256").update(sql.replace(/\n/g, "\r\n")).digest("hex");
+  return { file, sql, checksum, windowsChecksum };
 }
 
 function getCode(error: unknown) {
@@ -55,7 +57,7 @@ export async function runMigrations(dbUrl: string, mode: "plan" | "apply" | "cor
       if (ledgerTable) {
         if (profile !== "organization") throw new MigrationPlanError("Migration ledger exists but the complete organization schema does not. Investigate drift on a clone.");
         const { rows } = await db.query<{ version: string; checksum: string }>("SELECT version, checksum FROM carnival.schema_migrations ORDER BY version");
-        if (rows.length > files.length || rows.some((row, index) => row.version !== migrations[index].file || row.checksum !== migrations[index].checksum)) {
+        if (rows.length > files.length || rows.some((row, index) => row.version !== migrations[index].file || ![migrations[index].checksum, migrations[index].windowsChecksum].includes(row.checksum))) {
           throw new MigrationPlanError("Migration ledger versions/checksums do not match the checked-in migrations. Restore the applied files or design a reviewed forward migration.");
         }
         for (const name of ["staff_profiles", "booths", "catalog_items", "ticket_batches", "tickets", "prize_claims", "kitchen_orders", "ticket_events", "mutation_receipts"]) {
