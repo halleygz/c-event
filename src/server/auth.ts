@@ -3,7 +3,8 @@ import { createCarnivalAuth } from "./auth-config";
 import { getPool } from "./db";
 
 export function authEnvironment() {
-  const baseURL = process.env.BETTER_AUTH_URL;
+  const vercelHost = process.env.VERCEL_PROJECT_PRODUCTION_URL;
+  const baseURL = process.env.BETTER_AUTH_URL || (vercelHost ? `https://${vercelHost}` : undefined);
   const secret = process.env.BETTER_AUTH_SECRET;
   if (!baseURL || !secret || secret.length < 32) {
     throw new Error("Set BETTER_AUTH_URL and a BETTER_AUTH_SECRET of at least 32 characters.");

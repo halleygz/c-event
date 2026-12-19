@@ -59,3 +59,24 @@ legacy credentials, and operator bootstrap. The configured Neon database
 may be inspected with `bun run db:migrate` (read-only). Do not use
 `--apply` there until the exact project/branch is approved for DDL; the
 current Neon status is in [Build progress](docs/BUILD_PROGRESS.md).
+
+### Vercel
+
+Import the repository; Vercel detects Next.js and installs with Bun from
+`bun.lock`. The build does not connect to the database. Set these
+environment variables for Production (and Preview if used):
+
+- `DB_URL`: the Neon connection string. Prefer Neon's pooled (`-pooler`)
+  host, since each serverless instance opens its own pool.
+- `BETTER_AUTH_SECRET`: at least 32 characters; reuse the existing secret
+  to keep current sessions valid.
+- `BETTER_AUTH_URL`: the exact deployed origin, e.g.
+  `https://carnival.example.com`. If unset, the production
+  `VERCEL_PROJECT_PRODUCTION_URL` is used. Preview deployments need their
+  own value to sign in.
+
+Apply the migrations to the target database before the first request
+(`bun run db:migrate`, then `--apply` once approved); the stations and
+admin fail at runtime without `003_operations.sql`. Create the first admin
+with `bun run operator:bootstrap` as described in
+[Foundation](docs/FOUNDATION.md).
