@@ -1,6 +1,7 @@
 ---
 description: Builds phone-first seller, booth, prize desk, and kitchen screens using the verified server contracts.
 mode: subagent
+model: openai/gpt-6.1-terra
 permissions:
   - action: subagent
     resource: "*"

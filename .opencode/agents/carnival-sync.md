@@ -1,6 +1,7 @@
 ---
 description: Implements durable offline actions, idempotent replay, connectivity feedback, and conflict reconciliation.
 mode: subagent
+model: openai/gpt-6.2-sol
 permissions:
   - action: subagent
     resource: "*"

@@ -1,6 +1,7 @@
 ---
 description: Builds protected login and admin routes, event configuration, staff management, audit, and reconciliation exports.
 mode: subagent
+model: openai/gpt-6.1-terra
 permissions:
   - action: subagent
     resource: "*"

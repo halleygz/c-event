@@ -34,6 +34,10 @@ export async function withIdempotentMutation<T extends JsonValue>(
   }
   const requestHash = createHash("sha256").update(canonical(input)).digest("hex");
   return withAuthorizedTransaction(headers, allowedRoles, async (tx, actor) => {
+    const expectedOperator = headers.get("X-Carnival-Operator");
+    if (expectedOperator !== null && expectedOperator !== actor.userId) {
+      throw conflict("ACTIVE_OPERATOR_CHANGED", "Sign in as the operator who prepared this action before retrying.");
+    }
     const expectedOrg = headers.get("X-Carnival-Organization");
     if (expectedOrg !== null && expectedOrg !== actor.orgId) {
       throw conflict("ACTIVE_ORGANIZATION_CHANGED", "Select the organization this action was prepared for before retrying.");

@@ -1,0 +1,20 @@
+.status {
+  width: min(100% - 2rem, 72rem);
+  margin: .75rem auto;
+  overflow-wrap: anywhere;
+}
+.badges { display: flex; flex-wrap: wrap; gap: .35rem .6rem; }
+.help { margin: .4rem 0 0; color: var(--muted); font-size: .9rem; }
+.conflicts {
+  margin-top: .55rem;
+  padding: 0 .8rem .25rem;
+  border: 1px solid #bd8b48;
+  border-radius: .55rem;
+  background: #f9edce;
+  color: #5d3a05;
+}
+.conflicts summary { color: inherit; font-weight: 750; }
+.list { margin: 0; padding: 0 0 0 1.25rem; }
+.list li { padding: .5rem 0; }
+.list dt { font-weight: 700; }
+.list dd { margin: 0 0 .25rem; }

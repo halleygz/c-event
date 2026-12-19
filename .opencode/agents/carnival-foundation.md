@@ -1,6 +1,7 @@
 ---
 description: Builds the Bun/Next.js foundation, Neon migrations, Better Auth organizations, authorization, and batch seeding.
 mode: subagent
+model: openai/gpt-6.2-sol
 permissions:
   - action: subagent
     resource: "*"

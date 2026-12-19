@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { type SQL } from "bun";
 import {
-  appOrigin, connectVerificationDb, type Scenario, verificationEnv,
+  appOrigin, connectVerificationDb, isVerificationOrigin, type VerificationTarget, verificationEnv, verificationOrigin,
 } from "./isolated";
 
 export async function command(
-  scenario: Scenario,
+  scenario: VerificationTarget,
   args: string[],
   input?: string,
 ): Promise<{ code: number; output: string }> {
@@ -21,13 +21,13 @@ export async function command(
   return { code, output: `${stdout}${stderr}` };
 }
 
-export async function run(scenario: Scenario, args: string[], input?: string): Promise<string> {
+export async function run(scenario: VerificationTarget, args: string[], input?: string): Promise<string> {
   const result = await command(scenario, args, input);
   assert.equal(result.code, 0, `${args.join(" ")} failed:\n${result.output}`);
   return result.output;
 }
 
-export async function reset(scenario: Scenario): Promise<void> {
+export async function reset(scenario: VerificationTarget): Promise<void> {
   const db = await connectVerificationDb(scenario);
   try {
     await db.begin(async (tx) => {
@@ -51,17 +51,21 @@ export async function assertEmpty(db: SQL): Promise<void> {
   assert.equal(objects.length, 0, "Assigned database is not empty; use the explicit --reset option");
 }
 
-export async function assertPortFree(): Promise<void> {
+export async function assertPortFree(origin = appOrigin): Promise<void> {
+  if (!isVerificationOrigin(origin)) throw new Error("Verification is loopback-only");
+  const { hostname, port } = new URL(origin);
   const marker = Bun.serve({
-    hostname: "localhost", port: 4311, fetch: () => new Response(null, { status: 204 }),
+    hostname, port: Number(port), fetch: () => new Response(null, { status: 204 }),
   });
   await marker.stop(true);
 }
 
-export async function withNext<T>(scenario: Scenario, test: () => Promise<T>): Promise<T> {
-  await assertPortFree();
+export async function withNext<T>(scenario: VerificationTarget, test: () => Promise<T>): Promise<T> {
+  const origin = verificationOrigin(scenario);
+  const { hostname, port } = new URL(origin);
+  await assertPortFree(origin);
   const proc = Bun.spawn(
-    ["node", "./node_modules/next/dist/bin/next", "start", "--hostname", "localhost", "--port", "4311"],
+    ["node", "./node_modules/next/dist/bin/next", "start", "--hostname", hostname, "--port", port],
     {
       env: { ...verificationEnv(scenario), NEXT_TELEMETRY_DISABLED: "1" },
       stdout: "inherit", stderr: "inherit",
@@ -72,7 +76,7 @@ export async function withNext<T>(scenario: Scenario, test: () => Promise<T>): P
       if (proc.exitCode !== null) throw new Error(`Next start exited (${proc.exitCode})`);
       let response: Response;
       try {
-        response = await fetch(`${appOrigin}/api/auth/get-session`, {
+        response = await fetch(`${origin}/api/auth/get-session`, {
           signal: AbortSignal.timeout(1_000),
         });
       } catch {

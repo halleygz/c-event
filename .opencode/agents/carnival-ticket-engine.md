@@ -1,6 +1,7 @@
 ---
 description: Implements server-side ticket sales, voids, booth check-ins, prize fulfillment, and kitchen state transitions.
 mode: subagent
+model: openai/gpt-6.2-sol
 permissions:
   - action: subagent
     resource: "*"

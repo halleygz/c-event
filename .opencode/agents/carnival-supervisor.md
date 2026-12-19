@@ -1,6 +1,7 @@
 ---
 description: Leads the Carnival build, assigns phase work, integrates changes, and verifies each gate before advancing.
 mode: primary
+model: openai/gpt-6.2-sol
 permissions:
   - action: subagent
     resource: "*"

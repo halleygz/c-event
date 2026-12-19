@@ -1,4 +1,5 @@
 {
   "$schema": "https://opencode.ai/config.json",
-  "default_agent": "carnival-supervisor"
+  "default_agent": "carnival-supervisor",
+  "model": "openai/gpt-6.2-sol"
 }

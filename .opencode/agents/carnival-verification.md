@@ -1,6 +1,7 @@
 ---
 description: Independently checks each phase and owns regression and end-to-end smoke tests against safe local or Neon test data.
 mode: subagent
+model: openai/gpt-6.2-sol
 permissions:
   - action: subagent
     resource: "*"

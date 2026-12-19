@@ -1,20 +1,40 @@
 import { SQL } from "bun";
 
 const dbPrefix = "postgresql://carnival_test:local-carnival-test@127.0.0.1:55453/carnival_verify_";
-const scenarios = ["fresh", "upgrade", "mismatch"] as const;
-export type Scenario = (typeof scenarios)[number];
+const targets = ["fresh", "upgrade", "mismatch", "admin", "seller", "stations", "smoke"] as const;
+export type VerificationTarget = (typeof targets)[number];
+export type Scenario = Exclude<VerificationTarget, "admin" | "seller" | "stations" | "smoke">;
 
 export const appOrigin = "http://localhost:4311";
+export const adminOrigin = "http://localhost:4313";
+export const sellerOrigin = "http://localhost:4316";
+export const stationsOrigin = "http://localhost:4320";
+export const smokeOrigin = "http://localhost:4324";
+const origins = [appOrigin, adminOrigin, sellerOrigin, stationsOrigin, smokeOrigin] as const;
 // The origin and secret must stay the same when the core-only sign-in cookie
 // is subsequently used against the upgraded application.
 const authSecret = "carnival-phase-one-verification-only-nonproduction-secret";
 
-export function verificationUrl(scenario: Scenario): string {
-  if (!scenarios.includes(scenario)) throw new Error("Unknown verification database");
+export function verificationUrl(scenario: VerificationTarget): string {
+  if (!targets.includes(scenario)) throw new Error("Unknown verification database");
   return `${dbPrefix}${scenario}`;
 }
 
-export function verificationEnv(scenario: Scenario): Record<string, string> & {
+export function verificationOrigin(scenario: VerificationTarget): string {
+  switch (scenario) {
+    case "smoke": return smokeOrigin;
+    case "stations": return stationsOrigin;
+    case "seller": return sellerOrigin;
+    case "admin": return adminOrigin;
+    default: return appOrigin;
+  }
+}
+
+export function isVerificationOrigin(origin: string): boolean {
+  return origins.some((allowed) => allowed === origin);
+}
+
+export function verificationEnv(scenario: VerificationTarget): Record<string, string> & {
   DB_URL: string;
   BETTER_AUTH_URL: string;
   BETTER_AUTH_SECRET: string;
@@ -27,13 +47,16 @@ export function verificationEnv(scenario: Scenario): Record<string, string> & {
   return {
     ...env,
     DB_URL: verificationUrl(scenario),
-    BETTER_AUTH_URL: appOrigin,
-    BETTER_AUTH_SECRET: authSecret,
+    BETTER_AUTH_URL: verificationOrigin(scenario),
+    BETTER_AUTH_SECRET: scenario === "smoke" ? "carnival-phase-five-verification-only-nonproduction-secret"
+      : scenario === "stations" ? "carnival-phase-four-verification-only-nonproduction-secret"
+      : scenario === "seller" ? "carnival-phase-three-verification-only-nonproduction-secret"
+        : scenario === "admin" ? "carnival-phase-two-verification-only-nonproduction-secret" : authSecret,
   };
 }
 
 /** Call before importing any application module that reads the environment. */
-export function configureVerificationProcess(scenario: Scenario): void {
+export function configureVerificationProcess(scenario: VerificationTarget): void {
   const env = verificationEnv(scenario);
   process.env.DB_URL = env.DB_URL;
   process.env.BETTER_AUTH_URL = env.BETTER_AUTH_URL;
@@ -41,17 +64,21 @@ export function configureVerificationProcess(scenario: Scenario): void {
 }
 
 /** Only connects to an explicitly assigned disposable database. */
-export async function connectVerificationDb(scenario: Scenario): Promise<SQL> {
+export async function connectVerificationDb(scenario: VerificationTarget): Promise<SQL> {
   const sql = new SQL(verificationUrl(scenario), { max: 1 });
   try {
     const [identity] = await sql`
       SELECT current_database() AS db, current_user AS role,
-             current_setting('server_version_num') AS version
+             current_setting('server_version_num') AS version,
+             r.rolsuper AS superuser, pg_get_userbyid(d.datdba)=current_user AS owner
+      FROM pg_database d JOIN pg_roles r ON r.rolname=current_user WHERE d.datname=current_database()
     `;
     if (
       identity?.db !== `carnival_verify_${scenario}` ||
       identity.role !== "carnival_test" ||
-      identity.version !== "170012"
+      identity.version !== "170012" ||
+      identity.superuser !== false ||
+      identity.owner !== true
     ) {
       throw new Error("PostgreSQL is not the assigned 17.12 verification target");
     }
@@ -63,7 +90,7 @@ export async function connectVerificationDb(scenario: Scenario): Promise<SQL> {
 }
 
 /** Includes DDL, ACLs and rows; excludes the dump's random psql restrict key. */
-export async function dumpVerificationDb(scenario: Scenario): Promise<string> {
+export async function dumpVerificationDb(scenario: VerificationTarget): Promise<string> {
   const db = await connectVerificationDb(scenario);
   await db.close();
   const proc = Bun.spawn(
@@ -86,8 +113,12 @@ export async function dumpVerificationDb(scenario: Scenario): Promise<string> {
 export class VerificationHttp {
   #cookies = new Map<string, string>();
 
+  constructor(private readonly origin = appOrigin) {
+    if (!isVerificationOrigin(origin)) throw new Error("Verification is loopback-only");
+  }
+
   get sessionHeaders(): Headers {
-    const headers = new Headers({ Origin: appOrigin });
+    const headers = new Headers({ Origin: this.origin });
     if (this.#cookies.size) {
       headers.set(
         "Cookie",
@@ -101,9 +132,10 @@ export class VerificationHttp {
     path: string,
     json?: unknown,
     additionalHeaders: Record<string, string | null> = {},
+    method = json === undefined ? "GET" : "POST",
   ): Promise<Response> {
-    const url = new URL(path, appOrigin);
-    if (url.origin !== appOrigin) throw new Error("Verification is loopback-only");
+    const url = new URL(path, this.origin);
+    if (url.origin !== this.origin) throw new Error("Verification is loopback-only");
     const headers = this.sessionHeaders;
     if (json !== undefined) headers.set("Content-Type", "application/json");
     for (const [name, value] of Object.entries(additionalHeaders)) {
@@ -111,7 +143,7 @@ export class VerificationHttp {
       else headers.set(name, value);
     }
     const response = await fetch(url, {
-      method: json === undefined ? "GET" : "POST",
+      method,
       headers,
       body: json === undefined ? undefined : JSON.stringify(json),
       redirect: "manual",
