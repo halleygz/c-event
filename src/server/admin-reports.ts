@@ -47,7 +47,7 @@ const ticketOrder = {
   recent: "last_operation DESC NULLS LAST, prefix, serial, id",
 };
 
-export function readReconciliation(headers: Headers, input: unknown, exportAll = false) {
+export function readReconciliation(headers: Headers, input: unknown, exportAll = false, salesOnly = false) {
   return withAuthorizedTransaction(headers, permissions.administer, async (tx, actor) => {
     const filter = reconciliationFilter.parse(input);
     const limit = exportAll ? exportLimit : reportPageSize;
@@ -59,7 +59,7 @@ export function readReconciliation(headers: Headers, input: unknown, exportAll =
     }>(`
       WITH matched AS (
         SELECT t.*, NOT t.is_prize_ticket AND t.sold_at IS NOT NULL AS cash
-        FROM carnival.tickets t WHERE ${matchingTicket}
+        FROM carnival.tickets t WHERE ${matchingTicket} ${salesOnly ? "AND NOT t.is_prize_ticket AND t.sold_at IS NOT NULL" : ""}
       ), page AS (
         SELECT t.id, t.prefix COLLATE "C" AS prefix, t.serial_number AS serial, t.display_code AS code, t.buyer_name AS buyer,
           b.name AS booth, coalesce((SELECT string_agg(l.quantity::text || ' x ' || l.item_name, ', ' ORDER BY l.item_name)
